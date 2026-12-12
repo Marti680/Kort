@@ -34,16 +34,16 @@ const map = L.map('map', {zoomControl:true, preferCanvas:false, tap:true}).setVi
 map.zoomControl.setPosition('bottomleft');
 L.control.scale({imperial:false, position:'bottomleft'}).addTo(map);
 map.on('moveend', () => { const c = map.getCenter(); LS.set('view', {c:[+c.lat.toFixed(5), +c.lng.toFixed(5)], z:map.getZoom()}); });
-const cv = L.canvas({padding:0.3, tolerance:8});
 map.createPane('areas').style.zIndex = 380;
 map.createPane('zones').style.zIndex = 390;
 map.createPane('lines').style.zIndex = 410;
 map.createPane('pts').style.zIndex = 420;
 map.createPane('labels').style.zIndex = 450; map.getPane('labels').style.pointerEvents = 'none';
-const cvZones = L.canvas({pane:'zones', padding:0.3});
-const cvAreas = L.canvas({pane:'areas', padding:0.3});
-const cvLines = L.canvas({pane:'lines', padding:0.3, tolerance:10});
-const cvPts = L.canvas({pane:'pts', padding:0.3, tolerance:6});
+// få og små tegneflader: iPhone/iPad har en hård grænse for canvas-hukommelse
+const cvZones = L.canvas({pane:'zones', padding:0.1});
+const cvAreas = cvZones;
+const cvLines = L.canvas({pane:'lines', padding:0.1, tolerance:10});
+const cvPts = L.canvas({pane:'pts', padding:0.1, tolerance:6});
 
 /* baggrundskort */
 const esriAttr = 'Tiles © Esri — Esri, Maxar, Earthstar Geographics';
@@ -241,7 +241,24 @@ function loadZones(force){
   return zonePromise;
 }
 const kmRadius = p => { const m = /(\d+(?:[.,]\d+)?)\s*km/i.exec(p.typeId||''); return m ? parseFloat(m[1].replace(',','.'))*1000 : 0; };
+// Douglas–Peucker på ringe (tolerance i meter) – dronezonerne har >250.000 punkter
+function simplifyRing(r, tol){
+  if (r.length <= 8) return r;
+  const k = Math.cos(r[0][1]*Math.PI/180), toM = 111320;
+  const d2 = (p, a, b) => { const ax = (a[0]-p[0])*k, ay = a[1]-p[1], bx = (b[0]-p[0])*k, by = b[1]-p[1], dx = bx-ax, dy = by-ay, l = dx*dx+dy*dy; let t = l ? -(ax*dx+ay*dy)/l : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(ax+t*dx, ay+t*dy)*toM; };
+  const keep = new Uint8Array(r.length); keep[0] = keep[r.length-1] = 1; const st = [[0, r.length-1]];
+  while (st.length) { const [i, j] = st.pop(); let m = 0, mi = -1; for (let q = i+1; q < j; q++) { const d = d2(r[q], r[i], r[j]); if (d > m) { m = d; mi = q; } } if (m > tol) { keep[mi] = 1; st.push([i, mi], [mi, j]); } }
+  const out = r.filter((_, i) => keep[i]);
+  return out.length >= 4 ? out : r;
+}
+function simplifyGeom(g, tol){
+  if (!g) return g;
+  if (g.type === 'Polygon') return {type:'Polygon', coordinates:g.coordinates.map(r => simplifyRing(r, tol))};
+  if (g.type === 'MultiPolygon') return {type:'MultiPolygon', coordinates:g.coordinates.map(p => p.map(r => simplifyRing(r, tol)))};
+  return g;
+}
 function drawZones(c){
+  c = {t:c.t, zones:{features:(c.zones.features||[]).map(f => f.geometry ? {...f, geometry:simplifyGeom(f.geometry, 3)} : f)}, natur:{features:(c.natur.features||[]).map(f => f.geometry ? {...f, geometry:simplifyGeom(f.geometry, 3)} : f)}};
   ['z1','z5','z4','zn'].forEach(id => lg(id).clearLayers());
   const list = [];
   for (const f of c.zones.features || []) {
