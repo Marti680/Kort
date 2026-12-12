@@ -362,7 +362,10 @@ function addLine(f){
   const kid = rKid[p.k] || {id:'rother', color:'#78716c'};
   const l = L.geoJSON(f, {renderer:cvLines, bubblingMouseEvents:false, style:{color:kid.color, weight:3.5, opacity:0.85}});
   l.bindPopup(() => featurePopup(p, 'Rute', null), {maxWidth:320});
-  l.on('popupopen', () => { l.setStyle({weight:7, opacity:1}); l.bringToFront(); });
+  l.on('popupopen', () => {
+    l.setStyle({weight:7, opacity:1}); l.bringToFront();
+    setTimeout(() => { const b = l.getBounds(); if (!map.getBounds().contains(b)) map.fitBounds(b, {paddingTopLeft:[20, 70], paddingBottomRight:[20, (isMobile() && !$('#sheet').hidden ? $('#sheet').offsetHeight : 0) + 20], maxZoom:15}); }, 60);
+  });
   l.on('popupclose', () => l.setStyle({weight:3.5, opacity:0.85}));
   l.addTo(lg(kid.id));
   // længde-mærkat midt på ruten (vises fra zoom 13)
