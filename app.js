@@ -68,7 +68,7 @@ const labelLayer = L.layerGroup([
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:19})
 ]);
 const baseOk = b => b && (!b.dk || tok());
-let baseId = LS.get('base', 'osm'); if (!baseOk(BASES.find(b => b.id === baseId))) baseId = 'osm';
+let baseId = LS.get('base', tok() ? 'dknf' : 'osm'); if (!baseOk(BASES.find(b => b.id === baseId))) baseId = 'osm';
 let baseLayer = null;
 function setBase(id){
   let b = BASES.find(x => x.id === id); if (!baseOk(b)) b = BASES.find(x => x.id === 'osm');
@@ -293,7 +293,7 @@ function zoneText(z){
 
 /* ---------- GeoFA (friluftsdata, samme kilde som udinaturen.dk) ---------- */
 const GEOFA = 'https://geofa.geodanmark.dk/api/v2/sql/fkg';
-const MINZ = 11, CW = 0.15, CH = 0.08;
+const MINZ = 11, CW = 0.25, CH = 0.14, MAXPAR = 4;
 const cells = new Map(); // key -> 'loading'|'done'
 const seen = {p:new Set(), a:new Set(), l:new Set()};
 const fKid = {}; FG.forEach(g => g.kids.forEach(([k]) => { if (typeof k === 'number') fKid[k] = {id:'f'+k, color:g.color, group:g.name}; }));
@@ -307,12 +307,22 @@ function geofaLoad(){
   if (!anyGeofa()) return;
   if (map.getZoom() < MINZ) { status('geofa', 'Zoom ind for at se ruter, P-pladser m.m.'); return; }
   status('geofa');
-  const b = map.getBounds().pad(0.15);
+  const b = map.getBounds().pad(0.1), c = map.getCenter(), want = [];
   for (let x = Math.floor(b.getWest()/CW); x <= Math.floor(b.getEast()/CW); x++)
     for (let y = Math.floor(b.getSouth()/CH); y <= Math.floor(b.getNorth()/CH); y++) {
       const key = x+':'+y; if (cells.has(key)) continue;
-      cells.set(key, 'loading'); loadCell(key, x*CW, y*CH, (x+1)*CW, (y+1)*CH);
+      want.push({key, x, y, d:Math.hypot((x+0.5)*CW - c.lng, ((y+0.5)*CH - c.lat)*1.8)});
     }
+  // nærmeste felter først; felter uden for skærmen droppes fra køen, når kortet flyttes
+  pendingCells = want.sort((a, b) => a.d - b.d);
+  pumpCells();
+}
+let pendingCells = [];
+function pumpCells(){
+  while (geofaQueue < MAXPAR && pendingCells.length) {
+    const {key, x, y} = pendingCells.shift(); if (cells.has(key)) continue;
+    cells.set(key, 'loading'); loadCell(key, x*CW, y*CH, (x+1)*CW, (y+1)*CH);
+  }
 }
 async function loadCell(key, w, s, e, n){
   geofaQueue++; status('gl', 'Henter friluftsdata …');
@@ -321,12 +331,13 @@ async function loadCell(key, w, s, e, n){
     const [pts, areas, lines] = await Promise.all([
       q(`SELECT objekt_id id, facil_ty_k k, facil_ty t, navn, beskrivels b, lang_beskr lb, link, ansvar_org o, foto_link1 foto, geometri FROM fkg.t_5800_fac_pkt WHERE off_kode=1 AND geometri && ${env}`),
       q(`SELECT objekt_id id, facil_ty_k k, facil_ty t, navn, beskrivels b, lang_beskr lb, link, ansvar_org o, ST_Simplify(geometri,3) geometri FROM fkg.t_5801_fac_fl WHERE off_kode=1 AND geometri && ${env}`),
-      q(`SELECT objekt_id id, rute_ty_k k, rute_ty t, rute_uty u, navn, laengde len, svaerhed sv, beskrivels b, lang_beskr lb, link, gpx_link gpx, folde_link folder, ansvar_org o, ST_Simplify(geometri,4) geometri FROM fkg.t_5802_fac_li WHERE off_kode=1 AND geometri && ${env}`)
+      q(`SELECT objekt_id id, rute_ty_k k, rute_ty t, rute_uty u, navn, laengde len, svaerhed sv, beskrivels b, lang_beskr lb, link, gpx_link gpx, folde_link folder, ansvar_org o, ST_Simplify(geometri,8) geometri FROM fkg.t_5802_fac_li WHERE off_kode=1 AND geometri && ${env}`)
     ]);
     pts.forEach(addPoint); areas.forEach(addArea); lines.forEach(addLine);
     cells.set(key, 'done');
   } catch (err) { cells.delete(key); toast('Fejl ved hentning af friluftsdata'); }
-  if (--geofaQueue === 0) status('gl');
+  if (--geofaQueue === 0 && !pendingCells.length) status('gl');
+  pumpCells();
 }
 function addPoint(f){
   const p = f.properties; if (seen.p.has(p.id) || !f.geometry) return; seen.p.add(p.id);
