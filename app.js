@@ -28,6 +28,7 @@ const idb = {
 };
 
 /* ---------- kort ---------- */
+if (innerWidth < 700 || /iPhone|iPad|iPod/.test(navigator.userAgent)) L.GridLayer.mergeOptions({updateWhenZooming:false, updateWhenIdle:true, keepBuffer:1});
 Object.assign(L.Popup.prototype.options, {autoPanPaddingTopLeft:[10,70], autoPanPaddingBottomRight:[66,30]});
 const view = LS.get('view', {c:[56.17, 9.55], z:11});
 const map = L.map('map', {zoomControl:true, preferCanvas:false, tap:true}).setView(view.c, view.z);
@@ -168,17 +169,25 @@ function applyLayers(){
 
 /* ---------- WMS (offentlige arealer, fx MiljøGIS) ---------- */
 const wmsObjs = {};
+// Lag fra samme WMS-tjeneste hentes som ÉN billedserie (layers=a,b,c) – sparer meget hukommelse på mobil
 function wmsApply(){
+  const groups = {};
   allWms().forEach(w => {
-    const id = 'w_'+w.id;
-    if (w.dk && !tok()) { if (wmsObjs[id] && map.hasLayer(wmsObjs[id])) map.removeLayer(wmsObjs[id]); return; }
-    if (!wmsObjs[id]) {
-      wmsObjs[id] = L.tileLayer.wms(w.dk ? dfUrl(w.svc) : w.url, Object.assign({layers:w.layers, format:'image/png', transparent:true, opacity:w.opacity ?? 0.55, maxZoom:20, tileSize:512, zoomOffset:-1, pane:w.dk?'labels':'areas'}, w.params||{}));
-      if (w.dk) watchTiles(wmsObjs[id]);
-    }
-    const l = wmsObjs[id];
-    if (enabled[id] && !map.hasLayer(l)) l.addTo(map);
-    if (!enabled[id] && map.hasLayer(l)) map.removeLayer(l);
+    if (w.dk && !tok()) return;
+    const url = w.dk ? dfUrl(w.svc) : w.url;
+    const g = groups[url] = groups[url] || {url, dk:!!w.dk, names:[], opacity:0};
+    if (enabled['w_'+w.id]) { g.names.push([w.order ?? 0, w.layers]); g.opacity = Math.max(g.opacity, w.opacity ?? 0.55); }
+  });
+  Object.entries(wmsObjs).forEach(([url, l]) => { if (!groups[url] || !groups[url].names.length) { if (map.hasLayer(l)) map.removeLayer(l); } });
+  Object.values(groups).forEach(g => {
+    if (!g.names.length) return;
+    const layers = g.names.sort((x, y) => x[0] - y[0]).map(x => x[1]).join(','); // laveste order tegnes nederst
+    let l = wmsObjs[g.url];
+    if (!l) {
+      l = wmsObjs[g.url] = L.tileLayer.wms(g.url, {layers, format:'image/png', transparent:true, opacity:g.dk ? 0.9 : Math.min(0.7, g.opacity), maxZoom:20, tileSize:512, zoomOffset:-1, pane:g.dk ? 'labels' : 'areas'});
+      l._dk = g.dk; if (g.dk) watchTiles(l);
+    } else if (l.wmsParams.layers !== layers) l.setParams({layers});
+    if (!map.hasLayer(l)) l.addTo(map);
   });
 }
 async function wmsInfo(lat, lng){
@@ -200,7 +209,7 @@ async function wmsInfo(lat, lng){
 /* ---------- nøgle-indstilling ---------- */
 function setToken(t, at, fromSync){
   dfTok = t ? {t, at:at || now()} : null; LS.set('dfTok', dfTok); tileErr = 0;
-  Object.keys(wmsObjs).forEach(id => { if (allWms().find(w => 'w_'+w.id === id && w.dk)) { if (map.hasLayer(wmsObjs[id])) map.removeLayer(wmsObjs[id]); delete wmsObjs[id]; } });
+  Object.keys(wmsObjs).forEach(id => { if (wmsObjs[id]._dk) { if (map.hasLayer(wmsObjs[id])) map.removeLayer(wmsObjs[id]); delete wmsObjs[id]; } });
   renderBases(); setBase(LS.get('base', baseId)); wmsApply(); renderTok();
   if (!fromSync) { tokDirty = true; queueSync(); }
 }
