@@ -362,7 +362,8 @@ function addLine(f){
   const kid = rKid[p.k] || {id:'rother', color:'#78716c'};
   const l = L.geoJSON(f, {renderer:cvLines, bubblingMouseEvents:false, style:{color:kid.color, weight:3.5, opacity:0.85}});
   l.bindPopup(() => featurePopup(p, 'Rute', null), {maxWidth:320});
-  l.on('click', () => { l.setStyle({weight:6}); setTimeout(() => l.setStyle({weight:3.5}), 1800); });
+  l.on('popupopen', () => { l.setStyle({weight:7, opacity:1}); l.bringToFront(); });
+  l.on('popupclose', () => l.setStyle({weight:3.5, opacity:0.85}));
   l.addTo(lg(kid.id));
   // længde-mærkat midt på ruten (vises fra zoom 13)
   const lab = routeLabelPoint(f.geometry);
@@ -370,7 +371,7 @@ function addLine(f){
     const len = p.len || lab.len;
     p.len = len;
     const m = L.marker(lab.ll, {icon:L.divIcon({className:'rlab', html:`<span style="border-color:${kid.color}">${esc(fmtLen(len))}</span>`, iconSize:null}), keyboard:false, title:clean(p.navn)});
-    m.bindPopup(() => featurePopup(p, 'Rute', lab.ll), {maxWidth:320});
+    m.on('click', () => l.openPopup(lab.ll));
     m.addTo(lg(kid.id));
   }
 }
