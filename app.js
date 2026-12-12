@@ -446,11 +446,22 @@ function routeLabelPoint(g){
 }
 map.on('zoomend', () => map.getContainer().classList.toggle('show-rlab', map.getZoom() >= 13));
 map.getContainer().classList.toggle('show-rlab', map.getZoom() >= 13);
+// beskrivelser i GeoFA kan være HTML (<p>, <br>, &amp; …) – lav dem om til ren tekst med afsnit
+function htmlToText(v){
+  if (!v || !/[<&]/.test(v)) return v;
+  try {
+    const doc = new DOMParser().parseFromString('<div>'+v+'</div>', 'text/html');
+    doc.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
+    doc.querySelectorAll('p,div,li,h1,h2,h3,h4,tr').forEach(b => b.append('\n'));
+    doc.querySelectorAll('li').forEach(b => b.prepend('• '));
+    return doc.body.textContent.replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  } catch { return v.replace(/<[^>]*>/g, ' '); }
+}
 function featurePopup(p, kind, ll){
   const d = document.createElement('div'); d.className = 'pp';
   const name = clean(p.navn) || clean(p.t);
   const len = p.len ? fmtLen(p.len) : '';
-  const desc = clean(p.lb) || clean(p.b);
+  const desc = htmlToText(clean(p.lb) || clean(p.b));
   // direkte link til samme sted/rute på udinaturen.dk (samme id som i GeoFA)
   const slug = encodeURIComponent((clean(p.t) || 'sted').toLowerCase().replace(/\s+/g, '-'));
   const udn = p.id ? (kind === 'Rute' ? `https://udinaturen.dk/rute/${slug}/?routeid=${encodeURIComponent(p.id)}` : `https://udinaturen.dk/facilitet/${slug}/?id=${encodeURIComponent(p.id)}`) : '';
