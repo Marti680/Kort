@@ -475,7 +475,9 @@ function setTemp(lat, lng, title){
   temp.on('dragend', open); open();
 }
 function clearTemp(){ if (temp) { map.removeLayer(temp); temp = null; } }
-map.on('click', e => setTemp(e.latlng.lat, e.latlng.lng));
+let skipClick = false;
+map.on('preclick', () => { skipClick = !!(map._popup && map.hasLayer(map._popup)); });
+map.on('click', e => { if (skipClick) { skipClick = false; return; } setTemp(e.latlng.lat, e.latlng.lng); });
 
 /* GPS */
 let me = null, meAcc = null, watching = false, firstFix = false;
@@ -697,6 +699,27 @@ async function sync(manual){
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
 addEventListener('online', () => sync());
+
+/* ---------- mobil: popups som bundpanel ---------- */
+const isMobile = () => innerWidth < 700;
+const sheet = $('#sheet'), sheetBody = $('#sheetBody');
+function syncMobile(){ document.body.classList.toggle('mobile', isMobile()); L.Popup.prototype.options.autoPan = !isMobile(); }
+syncMobile(); addEventListener('resize', syncMobile);
+map.on('popupopen', e => {
+  if (!isMobile()) return;
+  hidePanel();
+  const src = e.popup._contentNode; sheetBody.replaceChildren(...src.childNodes);
+  sheet.hidden = false; sheet.scrollTop = 0;
+  // flyt kortet så punktet ligger synligt over panelet
+  requestAnimationFrame(() => {
+    const pt = map.latLngToContainerPoint(e.popup.getLatLng()), h = sheet.offsetHeight, H = map.getSize().y;
+    const target = Math.max(90, (H - h) * 0.55);
+    if (pt.y > H - h - 30 || pt.y < 80) map.panBy([0, pt.y - target], {animate:true});
+  });
+});
+map.on('popupclose', () => { if (isMobile()) { sheet.hidden = true; sheetBody.replaceChildren(); } });
+$('#sheetClose').addEventListener('click', () => map.closePopup());
+L.DomEvent.disableClickPropagation(sheet); L.DomEvent.disableScrollPropagation(sheet);
 
 /* ---------- panel ---------- */
 function showPanel(tab){

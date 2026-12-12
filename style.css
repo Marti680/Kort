@@ -108,3 +108,16 @@ input[type=color]{width:44px;height:40px;border:0;padding:0;background:none}
 .show-rlab .rlab{display:block}
 .rlab span{display:inline-block;transform:translate(-50%,-50%);white-space:nowrap;background:#fff;border:2px solid;border-radius:10px;padding:1px 7px;font-size:12px;font-weight:700;color:#16211b;box-shadow:0 1px 3px #0004;cursor:pointer}
 .pp .rlen{font-size:20px;font-weight:700;margin:2px 0}
+
+/* mobil: bundpanel i stedet for popup-boble */
+.mobile .leaflet-popup-pane{display:none}
+#sheet{position:fixed;z-index:1400;left:0;right:0;bottom:0;max-height:55vh;overflow:auto;background:var(--bg);border-radius:16px 16px 0 0;box-shadow:0 -4px 24px #0004;padding:14px 16px calc(env(safe-area-inset-bottom) + 14px);-webkit-overflow-scrolling:touch}
+#sheet::before{content:"";display:block;width:40px;height:4px;border-radius:2px;background:#cfd8d1;margin:-6px auto 8px}
+#sheetClose{position:absolute;top:8px;right:8px;width:44px;height:44px;border:0;background:none;font-size:18px;color:var(--mut)}
+#sheet h4{margin:0 44px 4px 0;font-size:17px}
+#sheet .acts .btn{min-height:44px;padding:0 14px;font-size:14px;flex:1 1 auto}
+#sheet .co .btn{min-height:36px}
+#sheet .desc{max-height:none}
+#sheet img{max-height:180px;object-fit:cover}
+.mobile #status{bottom:calc(env(safe-area-inset-bottom) + 18px)}
+body:has(#sheet:not([hidden])) #status{display:none}
