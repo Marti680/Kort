@@ -855,6 +855,16 @@ async function search(){
 }
 map.on('movestart', () => { $('#results').hidden = true; });
 
+/* ---------- automatisk opdatering: hent ny version, hvis siden ligger i browserens cache ---------- */
+(async () => {
+  try {
+    const mine = (document.querySelector('script[src*="app.js"]').src.match(/v=(\d+)/) || [])[1];
+    const html = await (await fetch(location.pathname + '?nocache=' + Date.now(), {cache:'no-store'})).text();
+    const live = (html.match(/app\.js\?v=(\d+)/) || [])[1];
+    if (mine && live && +live > +mine && sessionStorage.getItem('nk_reloaded') !== live) { sessionStorage.setItem('nk_reloaded', live); location.replace(location.pathname + '?v=' + live); }
+  } catch {}
+})();
+
 /* ---------- start ---------- */
 renderTree(); applyLayers(); renderSync(); drawPlaces(); renderTok();
 if (tokExpired()) setTimeout(() => toast('Dataforsyningen-nøglen er udløbet – indsæt en ny under Lag'), 1500);
