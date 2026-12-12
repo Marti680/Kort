@@ -633,7 +633,7 @@ function renderSync(){
       <form id="login"><input type="email" id="lEmail" placeholder="E-mail" autocomplete="username" required><input type="password" id="lPw" placeholder="Adgangskode" autocomplete="current-password" required minlength="6">
       <div class="r"><button class="btn sm">Log ind</button><button type="button" id="lNew" class="btn ghost sm">Opret konto</button></div></form>`;
     $('#login').addEventListener('submit', async e => { e.preventDefault(); const {error} = await sb.auth.signInWithPassword({email:$('#lEmail').value, password:$('#lPw').value}); if (error) toast('Login fejlede: '+error.message); });
-    $('#lNew').addEventListener('click', async () => { if (!$('#login').reportValidity()) return; const {error, data:d} = await sb.auth.signUp({email:$('#lEmail').value, password:$('#lPw').value}); toast(error ? 'Fejl: '+error.message : d.session ? 'Konto oprettet' : 'Tjek din mail for at bekræfte kontoen'); });
+    $('#lNew').addEventListener('click', async () => { if (!$('#login').reportValidity()) return; const {error, data:d} = await sb.auth.signUp({email:$('#lEmail').value, password:$('#lPw').value, options:{emailRedirectTo:location.origin+location.pathname}}); toast(error ? 'Fejl: '+error.message : d.session ? 'Konto oprettet' : 'Tjek din mail for at bekræfte kontoen'); });
     return;
   }
   box.innerHTML = `<b>Synk slået til</b> <span class="fine">· ${esc(session.user.email)}</span><br><span class="fine" id="syncState">${lastSync?'Sidst synkroniseret '+new Date(lastSync).toLocaleString('da-DK'):'Ikke synkroniseret endnu'}</span>
