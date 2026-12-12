@@ -510,6 +510,9 @@ async function fillZones(d, lat, lng){
   }
 }
 
+// når detaljer foldes ud/ind i en popup, så tilpas placering
+document.addEventListener('toggle', e => { if (e.target.closest && e.target.closest('.leaflet-popup') && map._popup) map._popup.update(); }, true);
+
 /* terrænhøjde (Copernicus DEM via Open-Meteo, ca. 90 m opløsning) */
 const elevCache = new Map();
 async function groundElev(lat, lng){
