@@ -2,7 +2,7 @@
 window.NK_CONFIG = {
   // Supabase (synk af markeringer mellem enheder). Project Settings → API Keys i Supabase.
   supabaseUrl: 'https://naidmgaejremplaqbeau.supabase.co',
-  supabaseKey: '',   // anon / publishable key – må gerne være offentlig
+  supabaseKey: 'sb_publishable_IXy4771Faj5_lHOdcjbtnQ_EE-foJNt',   // anon / publishable key – må gerne være offentlig
 
   // Dataforsyningen-token (gratis, valgfrit). Giver danske skærmkort, luftfoto, skyggekort og præcise adresser.
   dfToken: '',
