@@ -22,7 +22,9 @@ create table if not exists public.nk_places (
 alter table public.nk_categories enable row level security;
 alter table public.nk_places enable row level security;
 -- Hver bruger kan kun se og ændre sine egne rækker
+drop policy if exists "egne kategorier" on public.nk_categories;
 create policy "egne kategorier" on public.nk_categories for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "egne steder" on public.nk_places;
 create policy "egne steder" on public.nk_places for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 -- Indstillinger (Dataforsyningen-nøgle synkroniseres mellem enheder)
@@ -32,4 +34,8 @@ create table if not exists public.nk_settings (
   df_token_at timestamptz
 );
 alter table public.nk_settings enable row level security;
+drop policy if exists "egne indstillinger" on public.nk_settings;
 create policy "egne indstillinger" on public.nk_settings for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Adgang for indloggede brugere via appen (rækkerne er stadig begrænset af reglerne ovenfor)
+grant select, insert, update, delete on public.nk_categories, public.nk_places, public.nk_settings to authenticated;
