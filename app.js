@@ -748,9 +748,40 @@ function merge(cats, places, markDirty){
 let sb = null, session = null, syncT = null, syncing = false, lastSync = LS.get('lastSync', null);
 if (CFG.supabaseUrl && CFG.supabaseKey && window.supabase) {
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {auth:{persistSession:true, autoRefreshToken:true}});
-  sb.auth.getSession().then(({data:d}) => { session = d.session; renderSync(); if (session) sync(); });
-  sb.auth.onAuthStateChange((_e, s) => { const was = !!session; session = s; renderSync(); if (s && !was) sync(); });
+  sb.auth.getSession().then(({data:d}) => { session = d.session; renderSync(); renderUser(); if (session) sync(); else maybeAskLogin(); });
+  sb.auth.onAuthStateChange((_e, s) => { const was = !!session; session = s; renderSync(); renderUser(); if (s && !was) { sync(); if ($('#loginDlg').open) $('#loginDlg').close(); } });
 }
+/* login-boks ved start og initialer på brugerknappen */
+function initialsOf(email){
+  const local = (email || '').split('@')[0].replace(/\d+/g, ' ');
+  const parts = local.split(/[._\-\s]+/).filter(Boolean);
+  const ini = parts.length >= 2 ? parts[0][0] + parts[1][0] : (parts[0] || email || '?').slice(0, 2);
+  return ini.toUpperCase();
+}
+function renderUser(){
+  const on = !!session, el = $('#initials');
+  el.hidden = !on; $('#userIcon').style.display = on ? 'none' : '';
+  if (on) el.textContent = initialsOf(session.user.email);
+  $('#bPlaces').title = on ? 'Mine steder · '+session.user.email : 'Mine steder (ikke logget ind)';
+  $('#bPlaces').classList.toggle('user', on);
+}
+function maybeAskLogin(){
+  const skipped = LS.get('loginSkipped', 0);
+  if (Date.now() - skipped < 30*864e5) return;
+  setTimeout(() => { if (!session && !$('#dlg').open) $('#loginDlg').showModal(); }, 600);
+}
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('#dMsg').textContent = 'Logger ind …';
+  const {error} = await sb.auth.signInWithPassword({email:$('#dEmail').value, password:$('#dPw').value});
+  $('#dMsg').textContent = error ? 'Login fejlede: '+(error.message === 'Invalid login credentials' ? 'forkert e-mail eller adgangskode' : error.message) : '';
+});
+$('#dNew').addEventListener('click', async () => {
+  if (!$('#loginForm').reportValidity()) return;
+  const {error, data:d} = await sb.auth.signUp({email:$('#dEmail').value, password:$('#dPw').value, options:{emailRedirectTo:location.origin+location.pathname}});
+  $('#dMsg').textContent = error ? 'Fejl: '+error.message : d.session ? '' : 'Tjek din mail og klik på linket for at bekræfte kontoen. Log derefter ind her.';
+});
+$('#dSkip').addEventListener('click', () => { LS.set('loginSkipped', Date.now()); $('#loginDlg').close(); toast('Dine steder gemmes kun på denne enhed. Du kan logge ind under Mine steder.'); });
+
 function renderSync(){
   const box = $('#sync');
   if (!sb) { box.innerHTML = '<b>Gemmes kun på denne enhed.</b><br><span class="fine">Synk mellem telefon og PC slås til, når Supabase er sat op i config.js.</span>'; return; }

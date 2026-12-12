@@ -130,3 +130,7 @@ body:has(#sheet:not([hidden])) #status{display:none}
 .zdet td{padding:2px 8px 2px 0;vertical-align:top}.zdet td:first-child{color:var(--mut);white-space:nowrap}
 .zdet .no{color:#b3261e}
 .pp .zones>div>span{min-width:0;flex:1}
+
+#initials{font-weight:700;font-size:16px;color:var(--acc);letter-spacing:.5px}
+.fab.user{background:#e8f0ea}.fab.user.on{background:var(--acc)}.fab.on #initials{color:#fff}
+.lrow{display:grid;grid-template-columns:1fr 1fr;gap:8px}.lrow .btn{padding:0 8px}

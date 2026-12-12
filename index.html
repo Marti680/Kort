@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 <div id="map"></div>
@@ -25,11 +25,12 @@
 </div>
 
 <div id="fabs">
+  <button id="bPlaces" class="fab" title="Mine steder" aria-label="Mine steder">
+    <svg id="userIcon" viewBox="0 0 24 24"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5Z"/></svg>
+    <span id="initials" hidden></span>
+  </button>
   <button id="bLayers" class="fab" title="Lag" aria-label="Lag">
     <svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5Zm-7.6 8.3L2 12.5l10 5 10-5-2.4-1.2L12 15l-7.6-3.7Zm0 4.5L2 17l10 5 10-5-2.4-1.2L12 19.5l-7.6-3.7Z"/></svg>
-  </button>
-  <button id="bPlaces" class="fab" title="Mine steder" aria-label="Mine steder">
-    <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
   </button>
   <button id="bLocate" class="fab" title="Min position" aria-label="Min position">
     <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm9 3h-2.1A7 7 0 0 0 13 5.1V3h-2v2.1A7 7 0 0 0 5.1 11H3v2h2.1a7 7 0 0 0 5.9 5.9V21h2v-2.1a7 7 0 0 0 5.9-5.9H21v-2Zm-9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z"/></svg>
@@ -102,11 +103,22 @@
 </dialog>
 
 <div id="sheet" hidden><button id="sheetClose" aria-label="Luk">✕</button><div id="sheetBody"></div></div>
+<dialog id="loginDlg">
+  <form id="loginForm">
+    <h2>Log ind</h2>
+    <p class="fine" style="margin:0">Log ind for at gemme dine steder og have dem med på både telefon og computer.</p>
+    <label>E-mail<input type="email" id="dEmail" autocomplete="username" required></label>
+    <label>Adgangskode<input type="password" id="dPw" autocomplete="current-password" required minlength="6"></label>
+    <p class="fine" id="dMsg" style="margin:0"></p>
+    <button type="submit" class="btn" style="width:100%;margin-top:4px">Log ind</button>
+    <div class="lrow"><button type="button" id="dNew" class="btn ghost">Opret konto</button><button type="button" id="dSkip" class="btn ghost">Fortsæt uden login</button></div>
+  </form>
+</dialog>
 <div id="toast" hidden></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=18"></script>
-<script src="app.js?v=18"></script>
+<script src="config.js?v=19"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>
