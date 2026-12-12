@@ -1,0 +1,654 @@
+{
+'use strict';
+const CFG = Object.assign({supabaseUrl:'',supabaseKey:'',dfToken:'',wmsLayers:[]}, window.NK_CONFIG||{});
+
+/* ---------- små hjælpere ---------- */
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clean = v => (v == null ? '' : String(v).trim());
+const safeUrl = u => { u = clean(u); return /^https?:\/\//i.test(u) ? u : ''; };
+const LS = {
+  get(k, d){ try { const v = localStorage.getItem('nk_'+k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v){ try { localStorage.setItem('nk_'+k, JSON.stringify(v)); } catch {} }
+};
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c=='x'?r:(r&3|8)).toString(16); }));
+const now = () => new Date().toISOString();
+let toastT;
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2600); }
+const busy = new Map();
+function status(key, msg){ if (msg) busy.set(key, msg); else busy.delete(key); const s = $('#status'); const v = [...busy.values()]; s.hidden = !v.length; s.textContent = v[v.length-1] || ''; }
+async function copy(text){ try { await navigator.clipboard.writeText(text); toast('Kopieret: '+text); } catch { toast(text); } }
+
+/* IndexedDB til store data (dronezoner) */
+const idb = {
+  db: null,
+  open(){ return this.db || (this.db = new Promise((res, rej) => { const r = indexedDB.open('naturkort', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); },
+  async get(k){ try { const db = await this.open(); return await new Promise(res => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => res(undefined); }); } catch { return undefined; } },
+  async set(k, v){ try { const db = await this.open(); await new Promise(res => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = res; }); } catch {} }
+};
+
+/* ---------- kort ---------- */
+Object.assign(L.Popup.prototype.options, {autoPanPaddingTopLeft:[10,70], autoPanPaddingBottomRight:[66,30]});
+const view = LS.get('view', {c:[56.17, 9.55], z:11});
+const map = L.map('map', {zoomControl:true, preferCanvas:false, tap:true}).setView(view.c, view.z);
+map.zoomControl.setPosition('bottomleft');
+L.control.scale({imperial:false, position:'bottomleft'}).addTo(map);
+map.on('moveend', () => { const c = map.getCenter(); LS.set('view', {c:[+c.lat.toFixed(5), +c.lng.toFixed(5)], z:map.getZoom()}); });
+const cv = L.canvas({padding:0.3, tolerance:8});
+map.createPane('areas').style.zIndex = 380;
+map.createPane('zones').style.zIndex = 390;
+map.createPane('lines').style.zIndex = 410;
+map.createPane('pts').style.zIndex = 420;
+map.createPane('labels').style.zIndex = 450; map.getPane('labels').style.pointerEvents = 'none';
+const cvZones = L.canvas({pane:'zones', padding:0.3});
+const cvAreas = L.canvas({pane:'areas', padding:0.3});
+const cvLines = L.canvas({pane:'lines', padding:0.3, tolerance:10});
+const cvPts = L.canvas({pane:'pts', padding:0.3, tolerance:6});
+
+/* baggrundskort */
+const esriAttr = 'Tiles © Esri — Esri, Maxar, Earthstar Geographics';
+const BASES = [
+  {id:'osm', name:'Basiskort (OpenStreetMap)', make:() => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'})},
+  {id:'topo', name:'Terrænkort (OpenTopoMap)', make:() => L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, maxNativeZoom:17, attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'})},
+  {id:'sat', name:'Satellit (Esri)', sat:true, make:() => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:19, attribution:esriAttr})}
+];
+if (CFG.dfToken) {
+  const wms = (svc, layers, name, extra={}) => L.tileLayer.wms('https://api.dataforsyningen.dk/'+svc+'?token='+encodeURIComponent(CFG.dfToken), Object.assign({layers, format:'image/png', maxZoom:20, attribution:'© Klimadatastyrelsen', tileSize:512, zoomOffset:-1}, extra));
+  BASES.unshift({id:'dk', name:'Skærmkort (Klimadatastyrelsen)', make:() => wms('topo_skaermkort_DAF', 'dtk_skaermkort')});
+  BASES.push({id:'dkorto', name:'Luftfoto Danmark (forår)', sat:true, make:() => wms('orto_foraar_DAF', 'orto_foraar', 'Luftfoto', {format:'image/jpeg'})});
+  BASES.push({id:'dkhill', name:'Terræn – skyggekort (DHM)', make:() => wms('dhm_DAF', 'dhm_terraen_skyggekort')});
+}
+const labelLayer = L.layerGroup([
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:19, opacity:0.9}),
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:19})
+]);
+let baseId = LS.get('base', BASES[0].id); if (!BASES.some(b => b.id === baseId)) baseId = BASES[0].id;
+let baseLayer = null;
+function setBase(id){
+  const b = BASES.find(x => x.id === id) || BASES[0];
+  if (baseLayer) map.removeLayer(baseLayer);
+  baseLayer = b.make().addTo(map); baseLayer.bringToBack();
+  baseId = b.id; LS.set('base', b.id);
+  syncLabels();
+}
+function syncLabels(){
+  const b = BASES.find(x => x.id === baseId);
+  const on = $('#labels').checked && b && b.sat;
+  if (on && !map.hasLayer(labelLayer)) labelLayer.addTo(map);
+  if (!on && map.hasLayer(labelLayer)) map.removeLayer(labelLayer);
+}
+$('#bases').innerHTML = BASES.map(b => `<label class="row"><input type="radio" name="base" value="${b.id}"${b.id===baseId?' checked':''}> ${esc(b.name)}</label>`).join('');
+$('#bases').addEventListener('change', e => setBase(e.target.value));
+$('#labels').checked = LS.get('labels', true);
+$('#labels').addEventListener('change', () => { LS.set('labels', $('#labels').checked); syncLabels(); });
+setBase(baseId);
+
+/* ---------- lagtræ ---------- */
+const ZC = {z1:'#d7263d', z5:'#f18f01', z4:'#2e86de', zn:'#2a9d55'};
+const RT = [
+  [5,'Vandrerute','#c2185b'],[3,'Cykelrute','#1565c0'],[4,'Mountainbikerute','#6a1b9a'],[8,'Riderute','#8d6e63'],
+  [2,'Løberute','#ef6c00'],[6,'Motionsrute','#00897b'],[1,'Skirute','#455a64'],[9,'Sejlrute (kano/kajak)','#0288d1'],
+  [11,'Rekreativ sti','#7cb342']
+];
+const FG = [
+  {id:'park', name:'Parkering', color:'#1d4ed8', on:true, kids:[[1351,'Parkeringsplads'],[1291,'Holdeplads (P i skov/natur)'],[1162,'Cykelparkering']]},
+  {id:'stay', name:'Overnatning', color:'#7b3f00', kids:[[3012,'Shelter',1],[3031,'Teltplads'],[3091,'Bålhytte'],[3081,'Hængekøjelund'],[3022,'Kano-/kajakovernatning'],[3041,'Campingplads'],[3051,'Hytter og lejrskoler'],[1082,'Spejderhytte']]},
+  {id:'rest', name:'Bål, ophold og service', color:'#b45309', kids:[[1022,'Bålplads'],[1201,'Borde-bænke/picnic'],[1132,'Tørvejrsrum/madpakkehus'],[1012,'Toilet'],[1222,'Vandpost'],[1371,'Bænk'],[1152,'Infotavle'],[1182,'Turistinformation'],[1122,'Cykelpumpe/-service']]},
+  {id:'sight', name:'Udsigt og seværdigheder', color:'#9333ea', kids:[[2022,'Udsigtspunkt',1],[2012,'Fugletårn/udsigtstårn',1],[2211,'Seværdighed – geologi'],[2201,'Seværdighed – flora'],[2191,'Seværdighed – fauna'],[5122,'Kulturhistorisk seværdighed'],[5072,'Fortidsminder'],[5082,'Historiske steder'],[5102,'Kunst'],[2161,'Oplevelsespunkt'],[2183,'Geopark']]},
+  {id:'water', name:'Ved vandet', color:'#0e7490', kids:[[1051,'Badestrand/-sted'],[1061,'Blå flag badested'],[1331,'Badebro'],[6062,'Ophaler-/isætningsplads'],[6052,'Kano-/kajakrasteplads'],[2171,'Fiskeri tilladt'],[4411,'Fiskeplatform'],[4422,'Lystfiskespot'],[1102,'Slæbested']]},
+  {id:'act', name:'Aktivitet og leg', color:'#4d7c0f', kids:[[1031,'Legeplads'],[1041,'Naturlegeplads'],[4222,'Udendørs fitness'],[4322,'Orienteringsløb – start'],[2132,'Kælkebakke'],[4101,'Discgolf'],[1191,'Hundeskov/-fritløb'],[2242,'SPOR – fortællinger'],[2252,'SPOR – startsted'],[2082,'Naturskole'],[2062,'Naturcenter']]},
+  {id:'misc', name:'Øvrige faciliteter', color:'#57534e', kids:[[1311,'Spang/gangbræt'],['fother','Alt andet']]}
+];
+const AREAS = [[2041,'Rekreativt naturområde','#16a34a',1],[3071,'Fri teltning','#a16207',1],[1191,'Hundeskov/fritløbsareal','#65a30d'],[2111,'Naturpark','#15803d'],[2121,'Nationalpark','#166534'],[1291,'Holdeplads (areal)','#1d4ed8'],[1351,'Parkeringsplads (areal)','#1d4ed8'],['aother','Øvrige friluftsarealer','#78716c']];
+
+const TREE = [
+  {id:'drone', name:'Dronezoner', kids:[
+    {id:'z1', name:'Rød – flyvesikringskritisk', sw:ZC.z1, on:1},
+    {id:'z5', name:'Orange – opmærksomhed', sw:ZC.z5, on:1},
+    {id:'z4', name:'Blå – sikringskritisk', sw:ZC.z4, on:1},
+    {id:'zn', name:'Grøn – naturområder', sw:ZC.zn, on:1}]},
+  {id:'routes', name:'Ruter', kids:[...RT.map(([k,n,c]) => ({id:'r'+k, name:n, sw:c, ln:1, on:k===5})), {id:'rother', name:'Andre ruter', sw:'#78716c', ln:1}]},
+  ...FG.map(g => ({id:g.id, name:g.name, kids:g.kids.map(([k,n,on]) => ({id:typeof k==='number'?'f'+k:k, name:n, sw:g.color, on:g.on||on}))})),
+  {id:'areas', name:'Offentlige arealer', kids:[
+    ...CFG.wmsLayers.map(w => ({id:'w_'+w.id, name:w.name, sw:w.color||'#0f766e', on:w.on ?? !!w.probe})),
+    ...AREAS.map(([k,n,c,on]) => ({id:typeof k==='number'?'a'+k:k, name:n, sw:c, on}))]}
+];
+const defaults = {}; TREE.forEach(g => g.kids.forEach(k => defaults[k.id] = !!k.on));
+const enabled = Object.assign(defaults, LS.get('layers', {}));
+const openGroups = new Set(LS.get('openGroups', []));
+const layers = {}; // id -> L.LayerGroup
+const lg = id => layers[id] || (layers[id] = L.layerGroup());
+
+function renderTree(){
+  $('#tree').innerHTML = TREE.map(g => {
+    const on = g.kids.filter(k => enabled[k.id]).length;
+    return `<div class="grp${openGroups.has(g.id)?' open':''}" data-g="${g.id}">
+      <div class="head"><label class="row"><input type="checkbox" data-group="${g.id}"${on===g.kids.length?' checked':''}> ${esc(g.name)}</label><button type="button" aria-label="Vis underlag">›</button></div>
+      <div class="kids">${g.kids.map(k => `<label class="row"><input type="checkbox" data-layer="${k.id}"${enabled[k.id]?' checked':''}><span class="sw${k.ln?' ln':''}" style="background:${k.sw}"></span>${esc(k.name)}</label>`).join('')}</div></div>`;
+  }).join('');
+  TREE.forEach(g => { const on = g.kids.filter(k => enabled[k.id]).length; const cb = $(`[data-group="${g.id}"]`); cb.indeterminate = on > 0 && on < g.kids.length; });
+}
+$('#tree').addEventListener('click', e => {
+  const b = e.target.closest('.head button'); if (!b) return;
+  const g = b.closest('.grp'); g.classList.toggle('open');
+  g.classList.contains('open') ? openGroups.add(g.dataset.g) : openGroups.delete(g.dataset.g);
+  LS.set('openGroups', [...openGroups]);
+});
+$('#tree').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.group) { const g = TREE.find(x => x.id === t.dataset.group); g.kids.forEach(k => enabled[k.id] = t.checked); }
+  if (t.dataset.layer) enabled[t.dataset.layer] = t.checked;
+  LS.set('layers', enabled); renderTree(); applyLayers();
+});
+function applyLayers(){
+  for (const id in enabled) {
+    if (id.startsWith('w_')) continue;
+    const l = lg(id);
+    if (enabled[id] && !map.hasLayer(l)) l.addTo(map);
+    if (!enabled[id] && map.hasLayer(l)) map.removeLayer(l);
+  }
+  wmsApply();
+  if (['z1','z5','z4','zn'].some(z => enabled[z])) loadZones();
+  geofaLoad();
+}
+
+/* ---------- WMS (offentlige arealer, fx MiljøGIS) ---------- */
+const wmsObjs = {};
+function wmsApply(){
+  CFG.wmsLayers.forEach(w => {
+    const id = 'w_'+w.id;
+    if (!wmsObjs[id]) wmsObjs[id] = L.tileLayer.wms(w.url, Object.assign({layers:w.layers, format:'image/png', transparent:true, opacity:w.opacity ?? 0.55, maxZoom:20, tileSize:512, zoomOffset:-1, pane:'areas'}, w.params||{}));
+    const l = wmsObjs[id];
+    if (enabled[id] && !map.hasLayer(l)) l.addTo(map);
+    if (!enabled[id] && map.hasLayer(l)) map.removeLayer(l);
+  });
+}
+async function wmsInfo(lat, lng){
+  // Lagene kan ikke forespørges direkte, så vi henter et lille kortudsnit (ca. 20 × 40 m) ved punktet og tæller farvede pixels.
+  const out = [];
+  await Promise.all(CFG.wmsLayers.filter(w => w.probe).map(async w => {
+    try {
+      const d = 0.0002, u = new URL(w.url);
+      Object.entries({service:'WMS', version:'1.1.1', request:'GetMap', layers:w.layers, styles:'', srs:'EPSG:4326', bbox:[lng-d, lat-d, lng+d, lat+d].join(','), width:32, height:32, format:'image/png', transparent:'true'}).forEach(([k, v]) => u.searchParams.set(k, v));
+      const bm = await createImageBitmap(await (await fetch(u)).blob());
+      const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'); x.drawImage(bm, 0, 0);
+      const px = x.getImageData(0, 0, 32, 32).data; let n = 0; for (let i = 3; i < px.length; i += 4) if (px[i] > 0) n++;
+      out.push({name:w.name, hit:n > 25, color:w.color||'#0f766e', order:CFG.wmsLayers.indexOf(w)});
+    } catch { out.push({name:w.name, hit:null, order:CFG.wmsLayers.indexOf(w)}); }
+  }));
+  return out.sort((a, b) => a.order - b.order);
+}
+
+/* ---------- dronezoner ---------- */
+const ZONE_URL = 'https://trafikstyrelsen.maps.arcgis.com/sharing/rest/content/items/';
+const ZONE_IDS = {zones:'980697acd04d4a9bb1fd34bbefab924a', natur:'ff657943724944faaf19807380f5e24a'};
+let zoneData = null, zonePromise = null;
+const ZNAME = {1:'Rød', 5:'Orange', 4:'Blå'};
+function loadZones(force){
+  if (zonePromise && !force) return zonePromise;
+  zonePromise = (async () => {
+    let cached = await idb.get('zones');
+    const stale = !cached || Date.now() - cached.t > 7*864e5;
+    if (cached && !force) drawZones(cached);
+    if (stale || force) {
+      status('zones', 'Henter dronezoner fra Trafikstyrelsen …');
+      try {
+        const [a, b] = await Promise.all(Object.values(ZONE_IDS).map(id => fetch(ZONE_URL+id+'/data').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })));
+        cached = {t:Date.now(), zones:a, natur:b}; await idb.set('zones', cached); drawZones(cached);
+        if (force) toast('Dronezoner opdateret');
+      } catch (e) { toast('Kunne ikke hente dronezoner'+(cached?' – bruger gemt kopi':'')); }
+      status('zones');
+    }
+    return zoneData;
+  })();
+  return zonePromise;
+}
+const kmRadius = p => { const m = /(\d+(?:[.,]\d+)?)\s*km/i.exec(p.typeId||''); return m ? parseFloat(m[1].replace(',','.'))*1000 : 0; };
+function drawZones(c){
+  ['z1','z5','z4','zn'].forEach(id => lg(id).clearLayers());
+  const list = [];
+  for (const f of c.zones.features || []) {
+    if (!f.geometry) continue;
+    const p = f.properties || {}, key = 'z'+p.Farve, col = ZC[key]; if (!col) continue;
+    const gt = f.geometry.type;
+    if (gt === 'Point') {
+      const [lng, lat] = f.geometry.coordinates, r = p.Farve == 5 ? kmRadius(p) : 0;
+      if (r) { L.circle([lat, lng], {radius:r, renderer:cvZones, interactive:false, color:col, weight:1.5, fillOpacity:0.12}).addTo(lg(key)); list.push({kind:'circle', lat, lng, r, p, key}); }
+      L.circleMarker([lat, lng], {radius:4, renderer:cvZones, interactive:false, color:'#fff', weight:1, fillColor:col, fillOpacity:1}).addTo(lg(key));
+    } else {
+      L.geoJSON(f, {renderer:cvZones, interactive:false, style:{color:col, weight:1.5, fillOpacity:0.15}}).addTo(lg(key));
+      list.push({kind:'poly', g:f.geometry, bb:bbox(f.geometry), p, key});
+    }
+  }
+  for (const f of c.natur.features || []) {
+    if (!f.geometry) continue;
+    const p = f.properties || {}, active = clean(p.Aktiv).toUpperCase() === 'JA';
+    L.geoJSON(f, {renderer:cvZones, interactive:false, style:{color:ZC.zn, weight:1.5, dashArray:active?null:'5 5', fillOpacity:active?0.18:0.06}}).addTo(lg('zn'));
+    list.push({kind:'poly', g:f.geometry, bb:bbox(f.geometry), p, key:'zn', active});
+  }
+  zoneData = {t:c.t, list};
+  $('#zoneRefresh').textContent = 'Opdater dronezoner nu (hentet '+new Date(c.t).toLocaleDateString('da-DK')+')';
+}
+$('#zoneRefresh').addEventListener('click', () => loadZones(true));
+
+/* geometri */
+function bbox(g){ let a=[180,90,-180,-90]; const walk = c => typeof c[0] === 'number' ? (a=[Math.min(a[0],c[0]),Math.min(a[1],c[1]),Math.max(a[2],c[0]),Math.max(a[3],c[1])]) : c.forEach(walk); walk(g.coordinates); return a; }
+function inRing(x, y, r){ let ins = false; for (let i = 0, j = r.length-1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj-xi)*(y-yi)/(yj-yi)+xi) ins = !ins; } return ins; }
+function inPoly(x, y, g){
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+  return polys.some(p => inRing(x, y, p[0]) && !p.slice(1).some(h => inRing(x, y, h)));
+}
+function zonesAt(lat, lng){
+  if (!zoneData) return null;
+  const hits = [];
+  for (const z of zoneData.list) {
+    if (z.kind === 'circle') { if (map.distance([lat, lng], [z.lat, z.lng]) <= z.r) hits.push(z); }
+    else if (lng >= z.bb[0] && lng <= z.bb[2] && lat >= z.bb[1] && lat <= z.bb[3] && inPoly(lng, lat, z.g)) hits.push(z);
+  }
+  return hits;
+}
+function zoneText(z){
+  const p = z.p;
+  if (z.key === 'zn') return `<b>Grøn – ${esc(clean(p.Temanavn))}</b>: ${esc(clean(p['Fuglebeskyttelsesområder_og_Hab']))}${p.Restriktionsperiode_?' · '+esc(clean(p.Restriktionsperiode_)):''} · ${z.active?'<b>aktiv nu</b>':'ikke aktiv nu'}${safeUrl(p.URL)?` · <a href="${esc(safeUrl(p.URL))}" target="_blank" rel="noopener">læs mere</a>`:''}`;
+  const extra = [clean(p.ICAO), p.Kommentar ? clean(p.Kommentar) : ''].filter(Boolean).join(' · ');
+  return `<b>${ZNAME[p.Farve]}</b>: ${esc(clean(p.title) || clean(p.typeId))}${clean(p.title)&&clean(p.typeId)&&!/^\d+$/.test(clean(p.typeId))?' ('+esc(clean(p.typeId))+')':''}${extra?' · '+esc(extra):''}`;
+}
+
+/* ---------- GeoFA (friluftsdata, samme kilde som udinaturen.dk) ---------- */
+const GEOFA = 'https://geofa.geodanmark.dk/api/v2/sql/fkg';
+const MINZ = 11, CW = 0.15, CH = 0.08;
+const cells = new Map(); // key -> 'loading'|'done'
+const seen = {p:new Set(), a:new Set(), l:new Set()};
+const fKid = {}; FG.forEach(g => g.kids.forEach(([k]) => { if (typeof k === 'number') fKid[k] = {id:'f'+k, color:g.color, group:g.name}; }));
+const aKid = {}; AREAS.forEach(([k,,c]) => { if (typeof k === 'number') aKid[k] = {id:'a'+k, color:c}; });
+const rKid = {}; RT.forEach(([k,n,c]) => rKid[k] = {id:'r'+k, color:c});
+const loadedAreas = [];
+const anyGeofa = () => Object.keys(enabled).some(k => enabled[k] && /^(f|r|a)/.test(k) && !k.startsWith('w_'));
+async function q(sql){ const r = await fetch(GEOFA+'?srs=4326&q='+encodeURIComponent(sql)); if (!r.ok) throw new Error(r.status); const j = await r.json(); if (j.success === false) throw new Error(j.message); return j.features || []; }
+let geofaQueue = 0;
+function geofaLoad(){
+  if (!anyGeofa()) return;
+  if (map.getZoom() < MINZ) { status('geofa', 'Zoom ind for at se ruter, P-pladser m.m.'); return; }
+  status('geofa');
+  const b = map.getBounds().pad(0.15);
+  for (let x = Math.floor(b.getWest()/CW); x <= Math.floor(b.getEast()/CW); x++)
+    for (let y = Math.floor(b.getSouth()/CH); y <= Math.floor(b.getNorth()/CH); y++) {
+      const key = x+':'+y; if (cells.has(key)) continue;
+      cells.set(key, 'loading'); loadCell(key, x*CW, y*CH, (x+1)*CW, (y+1)*CH);
+    }
+}
+async function loadCell(key, w, s, e, n){
+  geofaQueue++; status('gl', 'Henter friluftsdata …');
+  const env = `ST_Transform(ST_MakeEnvelope(${w.toFixed(4)},${s.toFixed(4)},${e.toFixed(4)},${n.toFixed(4)},4326),25832)`;
+  try {
+    const [pts, areas, lines] = await Promise.all([
+      q(`SELECT objekt_id id, facil_ty_k k, facil_ty t, navn, beskrivels b, lang_beskr lb, link, ansvar_org o, foto_link1 foto, geometri FROM fkg.t_5800_fac_pkt WHERE off_kode=1 AND geometri && ${env}`),
+      q(`SELECT objekt_id id, facil_ty_k k, facil_ty t, navn, beskrivels b, lang_beskr lb, link, ansvar_org o, ST_Simplify(geometri,3) geometri FROM fkg.t_5801_fac_fl WHERE off_kode=1 AND geometri && ${env}`),
+      q(`SELECT objekt_id id, rute_ty_k k, rute_ty t, rute_uty u, navn, laengde len, svaerhed sv, beskrivels b, lang_beskr lb, link, gpx_link gpx, folde_link folder, ansvar_org o, ST_Simplify(geometri,4) geometri FROM fkg.t_5802_fac_li WHERE off_kode=1 AND geometri && ${env}`)
+    ]);
+    pts.forEach(addPoint); areas.forEach(addArea); lines.forEach(addLine);
+    cells.set(key, 'done');
+  } catch (err) { cells.delete(key); toast('Fejl ved hentning af friluftsdata'); }
+  if (--geofaQueue === 0) status('gl');
+}
+function addPoint(f){
+  const p = f.properties; if (seen.p.has(p.id) || !f.geometry) return; seen.p.add(p.id);
+  const kid = fKid[p.k] || {id:'fother', color:'#57534e', group:'Øvrige'};
+  const c = f.geometry.type === 'MultiPoint' ? f.geometry.coordinates[0] : f.geometry.coordinates;
+  const m = L.circleMarker([c[1], c[0]], {renderer:cvPts, bubblingMouseEvents:false, radius:7, color:'#fff', weight:2, fillColor:kid.color, fillOpacity:1});
+  m.bindPopup(() => featurePopup(p, 'Facilitet', [c[1], c[0]]), {maxWidth:320});
+  m.addTo(lg(kid.id));
+}
+function addArea(f){
+  const p = f.properties; if (seen.a.has(p.id) || !f.geometry) return; seen.a.add(p.id);
+  const kid = aKid[p.k] || {id:'aother', color:'#78716c'};
+  L.geoJSON(f, {renderer:cvAreas, interactive:false, style:{color:kid.color, weight:1.5, fillOpacity:0.12}}).addTo(lg(kid.id));
+  loadedAreas.push({g:f.geometry, bb:bbox(f.geometry), p, id:kid.id});
+}
+function addLine(f){
+  const p = f.properties; if (seen.l.has(p.id) || !f.geometry) return; seen.l.add(p.id);
+  const kid = rKid[p.k] || {id:'rother', color:'#78716c'};
+  const l = L.geoJSON(f, {renderer:cvLines, bubblingMouseEvents:false, style:{color:kid.color, weight:3.5, opacity:0.85}});
+  l.bindPopup(() => featurePopup(p, 'Rute', null), {maxWidth:320});
+  l.on('click', () => { l.setStyle({weight:6}); setTimeout(() => l.setStyle({weight:3.5}), 1800); });
+  l.addTo(lg(kid.id));
+}
+function featurePopup(p, kind, ll){
+  const d = document.createElement('div'); d.className = 'pp';
+  const name = clean(p.navn) || clean(p.t);
+  const len = p.len ? (p.len >= 1000 ? (p.len/1000).toFixed(1).replace('.',',')+' km' : Math.round(p.len)+' m') : '';
+  const desc = clean(p.lb) || clean(p.b);
+  const links = [[p.link,'Mere info'],[p.gpx,'GPX'],[p.folder,'Folder']].filter(([u]) => safeUrl(u));
+  d.innerHTML = `<h4>${esc(name)}</h4>
+    <div class="meta">${esc([clean(p.t), clean(p.u), len, clean(p.sv)].filter(Boolean).join(' · '))}${p.o?'<br>'+esc(clean(p.o)):''}</div>
+    ${safeUrl(p.foto)?`<img src="${esc(safeUrl(p.foto))}" alt="" loading="lazy" onerror="this.remove()">`:''}
+    ${desc?`<div class="desc">${esc(desc)}</div>`:''}
+    ${links.length?`<div>${links.map(([u,t]) => `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener">${t}</a>`).join(' · ')}</div>`:''}
+    <div class="acts"></div>`;
+  const acts = d.querySelector('.acts');
+  const at = () => ll || (map._popup && map._popup.getLatLng());
+  acts.append(btn('Markér her', 'btn ghost', () => { const a = at(); map.closePopup(); setTemp(a.lat, a.lng, name); }));
+  acts.append(link('Apple Maps', () => { const a = at(); return appleUrl(a.lat, a.lng, name); }));
+  return d;
+}
+function btn(text, cls, fn){ const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; b.addEventListener('click', fn); return b; }
+function link(text, hrefFn, cls='btn ghost'){ const a = document.createElement('a'); a.className = cls; a.textContent = text; a.target = '_blank'; a.rel = 'noopener'; a.addEventListener('pointerdown', () => a.href = hrefFn()); a.href = '#'; a.addEventListener('click', () => a.href = hrefFn()); return a; }
+map.on('moveend', geofaLoad);
+
+/* ---------- punktinfo (midlertidig markering / position / gemt sted) ---------- */
+const appleUrl = (lat, lng, name) => `https://maps.apple.com/?daddr=${lat.toFixed(6)},${lng.toFixed(6)}&dirflg=d${name?'&q='+encodeURIComponent(name):''}`;
+const zoneMapUrl = (lat, lng) => `https://www.arcgis.com/apps/mapviewer/index.html?webmap=4d73b79535104a509575e50cd7b30244&center=${lng.toFixed(6)},${lat.toFixed(6)}&level=15&marker=${lng.toFixed(6)},${lat.toFixed(6)}`;
+const fmt = (lat, lng) => `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+const addrCache = new Map();
+async function reverse(lat, lng){
+  const k = lat.toFixed(5)+','+lng.toFixed(5); if (addrCache.has(k)) return addrCache.get(k);
+  let s = '';
+  try {
+    if (CFG.dfToken) {
+      const r = await fetch(`https://api.dataforsyningen.dk/adgangsadresser/reverse?x=${lng}&y=${lat}&struktur=mini&token=${encodeURIComponent(CFG.dfToken)}`);
+      if (r.ok) { const j = await r.json(); s = j.betegnelse || ''; }
+    }
+    if (!s) {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=jsonv2&accept-language=da&zoom=17`);
+      const j = await r.json(); const a = j.address || {};
+      const road = [a.road || a.path || a.footway || a.track, a.house_number].filter(Boolean).join(' ');
+      const town = [a.postcode, a.village || a.town || a.city || a.hamlet || a.municipality].filter(Boolean).join(' ');
+      s = [road, town].filter(Boolean).join(', ') || j.display_name || '';
+    }
+  } catch {}
+  addrCache.set(k, s); return s;
+}
+function pointPopup({lat, lng, title, sub, place, onSave, onRemove}){
+  const d = document.createElement('div'); d.className = 'pp';
+  d.innerHTML = `<h4>${esc(title)}</h4>${sub?`<div class="meta">${sub}</div>`:''}
+    ${place&&place.note?`<div class="note">${esc(place.note)}</div>`:''}
+    <div class="addr">${place&&place.addr?esc(place.addr):'<span class="fine">Finder adresse …</span>'}</div>
+    <div class="co"><span>${fmt(lat, lng)}</span></div>
+    <div class="zones"><span class="fine">Tjekker dronezoner …</span></div>
+    <div class="acts"></div>`;
+  d.querySelector('.co').append(btn('Kopiér', 'btn ghost sm', () => copy(fmt(lat, lng))));
+  const acts = d.querySelector('.acts');
+  acts.append(link('Dronezonekort', () => zoneMapUrl(lat, lng)));
+  acts.append(link('Apple Maps', () => appleUrl(lat, lng, place && place.name)));
+  if (onSave) acts.append(btn(place ? 'Rediger' : 'Gem', 'btn', onSave));
+  if (onRemove) acts.append(btn(place ? 'Slet' : 'Fjern', place ? 'btn danger' : 'btn ghost', onRemove));
+  if (!(place && place.addr)) reverse(lat, lng).then(a => { d.querySelector('.addr').textContent = a || 'Ingen adresse fundet'; if (place && a && !place.addr) { place.addr = a; } });
+  fillZones(d, lat, lng);
+  return d;
+}
+async function fillZones(d, lat, lng){
+  const box = d.querySelector('.zones');
+  if (!zoneData) await loadZones();
+  const hits = zonesAt(lat, lng) || [];
+  const areas = loadedAreas.filter(a => lng >= a.bb[0] && lng <= a.bb[2] && lat >= a.bb[1] && lat <= a.bb[3] && inPoly(lng, lat, a.g));
+  let html = hits.length
+    ? hits.map(z => `<div><i style="background:${ZC[z.key]}"></i><span>${zoneText(z)}</span></div>`).join('')
+    : `<div><i style="background:#9ca3af"></i><span>Ingen dronezone her ifølge Trafikstyrelsens data${zoneData?' ('+new Date(zoneData.t).toLocaleDateString('da-DK')+')':''}. Tjek altid NOTAM før flyvning.</span></div>`;
+  html += areas.map(a => `<div><i style="background:${(aKid[a.p.k]||{}).color||'#78716c'}"></i><span><b>${esc(clean(a.p.t))}</b>${clean(a.p.navn)?': '+esc(clean(a.p.navn)):''}</span></div>`).join('');
+  box.innerHTML = html;
+  if (CFG.wmsLayers.some(w => w.probe)) {
+    const info = await wmsInfo(lat, lng);
+    box.insertAdjacentHTML('beforeend', info.map(i => `<div><i style="background:${i.hit?i.color:'#d1d5db'}"></i><span>${esc(i.name)}: ${i.hit===null?'kunne ikke tjekkes':i.hit?'<b>ja</b>':'nej'}</span></div>`).join(''));
+  }
+}
+
+/* midlertidig markering */
+const pinSvg = (cols, big) => { const w = big?34:30, h = big?46:40; const id = 'g'+Math.random().toString(36).slice(2,8); const stops = cols.map((c,i) => `<stop offset="${i/cols.length}" stop-color="${c}"/><stop offset="${(i+1)/cols.length}" stop-color="${c}"/>`).join('');
+  return `<svg width="${w}" height="${h}" viewBox="0 0 30 40"><defs><linearGradient id="${id}" x1="0" x2="1">${stops}</linearGradient></defs><path d="M15 39s12-13.4 12-23A12 12 0 0 0 3 16c0 9.6 12 23 12 23Z" fill="url(#${id})" stroke="#fff" stroke-width="2"/><circle cx="15" cy="15.5" r="4.5" fill="#fff"/></svg>`; };
+let temp = null;
+function setTemp(lat, lng, title){
+  clearTemp();
+  temp = L.marker([lat, lng], {draggable:true, zIndexOffset:1000, icon:L.divIcon({className:'tmp-pin', html:pinSvg(['#e4572e'], true), iconSize:[34,46], iconAnchor:[17,45], popupAnchor:[0,-40]})}).addTo(map);
+  const open = () => { const ll = temp.getLatLng(); temp.bindPopup(pointPopup({lat:ll.lat, lng:ll.lng, title:title||'Midlertidig markering', sub:'Træk for at flytte · gemmes ikke før du trykker Gem',
+    onSave:() => openSave({lat:ll.lat, lng:ll.lng, name:title||''}), onRemove:clearTemp}), {maxWidth:330}).openPopup(); };
+  temp.on('dragend', open); open();
+}
+function clearTemp(){ if (temp) { map.removeLayer(temp); temp = null; } }
+map.on('click', e => setTemp(e.latlng.lat, e.latlng.lng));
+
+/* GPS */
+let me = null, meAcc = null, watching = false, firstFix = false;
+$('#bLocate').addEventListener('click', () => {
+  if (!watching) { watching = true; firstFix = true; $('#bLocate').classList.add('on'); map.locate({watch:true, enableHighAccuracy:true, maximumAge:5000}); status('gps', 'Finder din position …'); }
+  else if (me) map.setView(me.getLatLng(), Math.max(map.getZoom(), 15));
+});
+map.on('locationfound', e => {
+  status('gps');
+  if (!me) {
+    meAcc = L.circle(e.latlng, {radius:e.accuracy, interactive:false, color:'#1a73e8', weight:1, fillOpacity:0.1}).addTo(map);
+    me = L.marker(e.latlng, {zIndexOffset:900, icon:L.divIcon({className:'', html:'<div class="me-dot"></div>', iconSize:[18,18], iconAnchor:[9,9]})}).addTo(map);
+    me.on('click', () => { const ll = me.getLatLng(); me.bindPopup(pointPopup({lat:ll.lat, lng:ll.lng, title:'Din position', sub:'Nøjagtighed ±'+Math.round(meAcc.getRadius())+' m', onSave:() => openSave({lat:ll.lat, lng:ll.lng, name:''})}), {maxWidth:330}).openPopup(); });
+  } else { me.setLatLng(e.latlng); meAcc.setLatLng(e.latlng).setRadius(e.accuracy); }
+  if (firstFix) { firstFix = false; map.setView(e.latlng, Math.max(map.getZoom(), 15)); }
+});
+map.on('locationerror', e => { status('gps'); watching = false; $('#bLocate').classList.remove('on'); toast('Position ikke tilgængelig: '+e.message); });
+
+/* ---------- mine steder ---------- */
+let data = LS.get('data', {cats:[], places:[]});
+const saveLocal = () => LS.set('data', data);
+const liveCats = () => data.cats.filter(c => !c.deleted).sort((a, b) => a.name.localeCompare(b.name, 'da'));
+const livePlaces = () => data.places.filter(p => !p.deleted);
+const catById = id => data.cats.find(c => c.id === id && !c.deleted);
+let showCats = LS.get('showCats', null); // null = alle
+let showPlaces = LS.get('showPlaces', true);
+const placeLayer = L.layerGroup().addTo(map);
+function catVisible(id){ return showCats == null || showCats.includes(id); }
+function placeVisible(p){ const cs = (p.cats||[]).filter(catById); return showPlaces && (cs.length ? cs.some(catVisible) : catVisible('_none')); }
+function drawPlaces(){
+  placeLayer.clearLayers();
+  livePlaces().filter(placeVisible).forEach(p => {
+    const cols = (p.cats||[]).map(catById).filter(Boolean).map(c => c.color);
+    const m = L.marker([p.lat, p.lng], {icon:L.divIcon({className:'pl-pin', html:pinSvg(cols.length?cols.slice(0,4):['#173d2b']), iconSize:[30,40], iconAnchor:[15,39], popupAnchor:[0,-34]})});
+    m.bindPopup(() => pointPopup({lat:p.lat, lng:p.lng, title:p.name, place:p,
+      sub:(p.cats||[]).map(catById).filter(Boolean).map(c => `<span class="chip"><i style="background:${esc(c.color)}"></i>${esc(c.name)}</span>`).join(''),
+      onSave:() => openSave(p), onRemove:() => delPlace(p)}), {maxWidth:330});
+    m._pid = p.id; m.addTo(placeLayer);
+  });
+  renderPlacesTab();
+}
+function renderPlacesTab(){
+  const cats = liveCats();
+  const cnt = id => livePlaces().filter(p => id === '_none' ? !(p.cats||[]).some(catById) : (p.cats||[]).includes(id)).length;
+  $('#catFilter').innerHTML = `<label class="row"><input type="checkbox" id="showAll"${showPlaces?' checked':''}> <b>Vis mine steder på kortet</b></label>` +
+    cats.map(c => `<div class="catrow"><label class="row"><input type="checkbox" data-cat="${c.id}"${catVisible(c.id)?' checked':''}><span class="sw" style="background:${esc(c.color)}"></span>${esc(c.name)} <small class="fine">(${cnt(c.id)})</small></label><button type="button" data-edit="${c.id}" aria-label="Rediger kategori">✎</button></div>`).join('') +
+    `<label class="row"><input type="checkbox" data-cat="_none"${catVisible('_none')?' checked':''}><span class="sw" style="background:#173d2b"></span>Uden kategori <small class="fine">(${cnt('_none')})</small></label>`;
+  const list = livePlaces().slice().sort((a, b) => a.name.localeCompare(b.name, 'da'));
+  $('#placeCount').textContent = '('+list.length+')';
+  $('#placeList').innerHTML = list.length ? list.map(p => `<div class="place" data-id="${p.id}"><div class="dots">${((p.cats||[]).map(catById).filter(Boolean).map(c => `<span class="dot" style="background:${esc(c.color)}"></span>`).join('')) || '<span class="dot" style="background:#173d2b"></span>'}</div><div><b>${esc(p.name)}</b><small>${esc(p.addr || fmt(p.lat, p.lng))}</small></div></div>`).join('')
+    : '<p class="fine">Ingen gemte steder endnu. Tryk på kortet eller på din position for at sætte en markering.</p>';
+}
+$('#catFilter').addEventListener('change', e => {
+  if (e.target.id === 'showAll') { showPlaces = e.target.checked; LS.set('showPlaces', showPlaces); }
+  else if (e.target.dataset.cat) {
+    const all = [...liveCats().map(c => c.id), '_none'];
+    if (showCats == null) showCats = all.slice();
+    showCats = e.target.checked ? [...new Set([...showCats, e.target.dataset.cat])] : showCats.filter(x => x !== e.target.dataset.cat);
+    if (all.every(id => showCats.includes(id))) showCats = null;
+    LS.set('showCats', showCats);
+  }
+  drawPlaces();
+});
+$('#catFilter').addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) editCat(b.dataset.edit); });
+$('#placeList').addEventListener('click', e => {
+  const r = e.target.closest('.place'); if (!r) return;
+  const p = data.places.find(x => x.id === r.dataset.id); if (!p) return;
+  if (!placeVisible(p)) { showPlaces = true; if (showCats) { showCats = null; LS.set('showCats', null); } LS.set('showPlaces', true); drawPlaces(); }
+  if (innerWidth < 700) hidePanel();
+  map.setView([p.lat, p.lng], Math.max(map.getZoom(), 15));
+  placeLayer.eachLayer(m => { if (m._pid === p.id) m.openPopup(); });
+});
+
+/* gem-dialog */
+let editing = null, pendingCats = new Set();
+function openSave(src){
+  map.closePopup();
+  const existing = src.id ? src : null;
+  editing = existing ? existing : {lat:src.lat, lng:src.lng};
+  $('#dlgTitle').textContent = existing ? 'Rediger sted' : 'Gem markering';
+  $('#fName').value = existing ? existing.name : (src.name || '');
+  $('#fNote').value = existing ? (existing.note || '') : '';
+  pendingCats = new Set(existing ? (existing.cats || []).filter(catById) : (LS.get('lastCats', []).filter(catById)));
+  $('#fCoord').textContent = fmt(editing.lat, editing.lng);
+  renderCatChoices();
+  $('#dlg').showModal();
+  if (!existing && !$('#fName').value) reverse(editing.lat, editing.lng).then(a => { if (!$('#fName').value && a) $('#fName').placeholder = a; });
+}
+function renderCatChoices(){
+  const cats = liveCats();
+  $('#fCats').innerHTML = cats.length ? cats.map(c => `<label><input type="checkbox" value="${c.id}"${pendingCats.has(c.id)?' checked':''}><span class="sw" style="background:${esc(c.color)}"></span>${esc(c.name)}</label>`).join('') : '<span class="fine">Ingen kategorier endnu – opret en herunder.</span>';
+}
+$('#fCats').addEventListener('change', e => { e.target.checked ? pendingCats.add(e.target.value) : pendingCats.delete(e.target.value); });
+const PALETTE = ['#e4572e','#2e86de','#2a9d55','#9333ea','#f18f01','#0e7490','#c2185b','#57534e'];
+$('#ncColor').value = PALETTE[liveCats().length % PALETTE.length];
+$('#ncAdd').addEventListener('click', () => {
+  const name = clean($('#ncName').value); if (!name) return $('#ncName').focus();
+  let c = liveCats().find(x => x.name.toLowerCase() === name.toLowerCase());
+  if (!c) { c = {id:uid(), name, color:$('#ncColor').value, updated_at:now(), _dirty:1}; data.cats.push(c); saveLocal(); queueSync(); }
+  pendingCats.add(c.id); $('#ncName').value = ''; $('#ncColor').value = PALETTE[liveCats().length % PALETTE.length];
+  renderCatChoices(); renderPlacesTab();
+});
+$('#ncName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#ncAdd').click(); } });
+$('#fCancel').addEventListener('click', () => $('#dlg').close());
+$('#saveForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = clean($('#fName').value) || clean($('#fName').placeholder) || 'Uden navn';
+  const cats = [...pendingCats].filter(catById);
+  if (editing.id) Object.assign(editing, {name, note:clean($('#fNote').value), cats, updated_at:now(), _dirty:1});
+  else {
+    const p = {id:uid(), name, note:clean($('#fNote').value), lat:+editing.lat.toFixed(6), lng:+editing.lng.toFixed(6), cats, addr:addrCache.get(editing.lat.toFixed(5)+','+editing.lng.toFixed(5)) || '', updated_at:now(), _dirty:1};
+    data.places.push(p); clearTemp();
+    if (!p.addr) reverse(p.lat, p.lng).then(a => { if (a) { p.addr = a; p.updated_at = now(); p._dirty = 1; saveLocal(); renderPlacesTab(); queueSync(); } });
+  }
+  LS.set('lastCats', cats);
+  // sørg for at det nye sted er synligt
+  if (showCats && cats.length && !cats.some(catVisible)) { showCats = [...showCats, ...cats]; LS.set('showCats', showCats); }
+  saveLocal(); $('#dlg').close(); drawPlaces(); queueSync(); toast('Gemt');
+});
+function delPlace(p){
+  map.closePopup();
+  const undo = {...p};
+  p.deleted = true; p.updated_at = now(); p._dirty = 1; saveLocal(); drawPlaces(); queueSync();
+  const t = $('#toast'); t.innerHTML = ''; t.append('Sted slettet ', btn('Fortryd', 'link', () => { Object.assign(p, undo, {deleted:false, updated_at:now(), _dirty:1}); saveLocal(); drawPlaces(); queueSync(); t.hidden = true; }));
+  t.querySelector('button').style.color = '#9fe3b9'; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 5000);
+}
+/* kategori-redigering */
+let catEditing = null;
+function editCat(id){ catEditing = catById(id); if (!catEditing) return; $('#ceName').value = catEditing.name; $('#ceColor').value = catEditing.color; $('#catDlg').showModal(); }
+$('#ceCancel').addEventListener('click', () => $('#catDlg').close());
+$('#catForm').addEventListener('submit', e => { e.preventDefault(); Object.assign(catEditing, {name:clean($('#ceName').value) || catEditing.name, color:$('#ceColor').value, updated_at:now(), _dirty:1}); saveLocal(); $('#catDlg').close(); drawPlaces(); queueSync(); });
+$('#ceDel').addEventListener('click', () => {
+  const n = livePlaces().filter(p => (p.cats||[]).includes(catEditing.id)).length;
+  if ($('#ceDel').dataset.armed !== '1') { $('#ceDel').dataset.armed = '1'; $('#ceDel').textContent = n ? `Slet (fjernes fra ${n} steder)` : 'Bekræft sletning'; return; }
+  $('#ceDel').dataset.armed = ''; $('#ceDel').textContent = 'Slet';
+  catEditing.deleted = true; catEditing.updated_at = now(); catEditing._dirty = 1;
+  livePlaces().forEach(p => { if ((p.cats||[]).includes(catEditing.id)) { p.cats = p.cats.filter(x => x !== catEditing.id); p.updated_at = now(); p._dirty = 1; } });
+  saveLocal(); $('#catDlg').close(); drawPlaces(); queueSync();
+});
+$('#catDlg').addEventListener('close', () => { $('#ceDel').dataset.armed = ''; $('#ceDel').textContent = 'Slet'; });
+
+/* eksport / import */
+$('#bExport').addEventListener('click', () => {
+  const out = {app:'naturkort', exported:now(), cats:data.cats.map(strip), places:data.places.map(strip)};
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], {type:'application/json'}));
+  a.download = 'naturkort-'+new Date().toLocaleDateString('sv')+'.json'; document.body.append(a); a.click(); a.remove();
+});
+$('#fImport').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const j = JSON.parse(await f.text()); const n = merge(j.cats||[], j.places||[], true); saveLocal(); drawPlaces(); queueSync(); toast(n+' elementer importeret'); }
+  catch { toast('Filen kunne ikke læses'); }
+  e.target.value = '';
+});
+function strip(o){ const {_dirty, ...r} = o; return r; }
+function merge(cats, places, markDirty){
+  let n = 0;
+  const one = (arr, item) => {
+    const i = arr.findIndex(x => x.id === item.id);
+    if (i < 0) { arr.push(markDirty ? {...item, _dirty:1} : item); n++; }
+    else if (new Date(item.updated_at) > new Date(arr[i].updated_at)) { arr[i] = markDirty ? {...item, _dirty:1} : item; n++; }
+  };
+  cats.forEach(c => one(data.cats, c)); places.forEach(p => one(data.places, p));
+  return n;
+}
+
+/* ---------- synk (Supabase) ---------- */
+let sb = null, session = null, syncT = null, syncing = false, lastSync = LS.get('lastSync', null);
+if (CFG.supabaseUrl && CFG.supabaseKey && window.supabase) {
+  sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {auth:{persistSession:true, autoRefreshToken:true}});
+  sb.auth.getSession().then(({data:d}) => { session = d.session; renderSync(); if (session) sync(); });
+  sb.auth.onAuthStateChange((_e, s) => { const was = !!session; session = s; renderSync(); if (s && !was) sync(); });
+}
+function renderSync(){
+  const box = $('#sync');
+  if (!sb) { box.innerHTML = '<b>Gemmes kun på denne enhed.</b><br><span class="fine">Synk mellem telefon og PC slås til, når Supabase er sat op i config.js.</span>'; return; }
+  if (!session) {
+    box.innerHTML = `<b>Log ind for at synkronisere</b><span class="fine"> – dine steder deles mellem dine enheder.</span>
+      <form id="login"><input type="email" id="lEmail" placeholder="E-mail" autocomplete="username" required><input type="password" id="lPw" placeholder="Adgangskode" autocomplete="current-password" required minlength="6">
+      <div class="r"><button class="btn sm">Log ind</button><button type="button" id="lNew" class="btn ghost sm">Opret konto</button></div></form>`;
+    $('#login').addEventListener('submit', async e => { e.preventDefault(); const {error} = await sb.auth.signInWithPassword({email:$('#lEmail').value, password:$('#lPw').value}); if (error) toast('Login fejlede: '+error.message); });
+    $('#lNew').addEventListener('click', async () => { if (!$('#login').reportValidity()) return; const {error, data:d} = await sb.auth.signUp({email:$('#lEmail').value, password:$('#lPw').value}); toast(error ? 'Fejl: '+error.message : d.session ? 'Konto oprettet' : 'Tjek din mail for at bekræfte kontoen'); });
+    return;
+  }
+  box.innerHTML = `<b>Synk slået til</b> <span class="fine">· ${esc(session.user.email)}</span><br><span class="fine" id="syncState">${lastSync?'Sidst synkroniseret '+new Date(lastSync).toLocaleString('da-DK'):'Ikke synkroniseret endnu'}</span>
+    <div class="r" style="margin-top:6px"><button type="button" id="sNow" class="btn ghost sm">Synkronisér nu</button><button type="button" id="sOut" class="btn ghost sm">Log ud</button></div>`;
+  $('#sNow').addEventListener('click', () => sync(true));
+  $('#sOut').addEventListener('click', () => sb.auth.signOut());
+}
+function queueSync(){ if (!sb || !session) return; clearTimeout(syncT); syncT = setTimeout(sync, 1200); }
+const CAT_COLS = ['id','name','color','updated_at','deleted'];
+const PL_COLS = ['id','name','note','lat','lng','cats','addr','updated_at','deleted'];
+const pick = (o, cols) => Object.fromEntries(cols.map(c => [c, c === 'deleted' ? !!o[c] : o[c] ?? null]));
+async function sync(manual){
+  if (!sb || !session || syncing) return; syncing = true;
+  const st = $('#syncState'); if (st) st.textContent = 'Synkroniserer …';
+  try {
+    const [rc, rp] = await Promise.all([sb.from('nk_categories').select(CAT_COLS.join(',')), sb.from('nk_places').select(PL_COLS.join(','))]);
+    if (rc.error || rp.error) throw rc.error || rp.error;
+    merge(rc.data || [], (rp.data || []).map(p => ({...p, cats:p.cats || []})), false);
+    const dc = data.cats.filter(c => c._dirty), dp = data.places.filter(p => p._dirty);
+    if (dc.length) { const {error} = await sb.from('nk_categories').upsert(dc.map(c => pick(c, CAT_COLS))); if (error) throw error; dc.forEach(c => delete c._dirty); }
+    if (dp.length) { const {error} = await sb.from('nk_places').upsert(dp.map(p => pick(p, PL_COLS))); if (error) throw error; dp.forEach(p => delete p._dirty); }
+    lastSync = now(); LS.set('lastSync', lastSync); saveLocal(); drawPlaces();
+    if (manual) toast('Synkroniseret');
+  } catch (e) { toast('Synk fejlede: '+(e.message || e)); }
+  syncing = false; renderSync();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+addEventListener('online', () => sync());
+
+/* ---------- panel ---------- */
+function showPanel(tab){
+  $('#panel').hidden = false;
+  document.querySelectorAll('#panel nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $('#tab-layers').hidden = tab !== 'layers'; $('#tab-places').hidden = tab !== 'places';
+  $('#bLayers').classList.toggle('on', tab === 'layers'); $('#bPlaces').classList.toggle('on', tab === 'places');
+  LS.set('tab', tab);
+}
+function hidePanel(){ $('#panel').hidden = true; $('#bLayers').classList.remove('on'); $('#bPlaces').classList.remove('on'); }
+$('#bLayers').addEventListener('click', () => $('#bLayers').classList.contains('on') ? hidePanel() : showPanel('layers'));
+$('#bPlaces').addEventListener('click', () => $('#bPlaces').classList.contains('on') ? hidePanel() : showPanel('places'));
+$('#close').addEventListener('click', hidePanel);
+document.querySelectorAll('#panel nav button').forEach(b => b.addEventListener('click', () => showPanel(b.dataset.tab)));
+L.DomEvent.disableClickPropagation($('#panel')); L.DomEvent.disableScrollPropagation($('#panel'));
+
+/* ---------- søgning ---------- */
+let sT;
+$('#q').addEventListener('input', () => { clearTimeout(sT); sT = setTimeout(search, 450); });
+$('#search').addEventListener('submit', e => { e.preventDefault(); clearTimeout(sT); search(); });
+async function search(){
+  const v = clean($('#q').value), box = $('#results');
+  if (v.length < 2) { box.hidden = true; return; }
+  const local = livePlaces().filter(p => p.name.toLowerCase().includes(v.toLowerCase())).slice(0, 4).map(p => ({lat:p.lat, lng:p.lng, name:p.name, sub:'Mit sted', place:p}));
+  let remote = [];
+  try { const r = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(v)}&format=jsonv2&countrycodes=dk&limit=6&accept-language=da`); remote = (await r.json()).map(x => ({lat:+x.lat, lng:+x.lon, name:x.name || x.display_name.split(',')[0], sub:x.display_name.split(',').slice(1, 3).join(',')})); } catch {}
+  const all = [...local, ...remote];
+  box.innerHTML = all.length ? all.map((r, i) => `<button type="button" data-i="${i}"><b>${esc(r.name)}</b><br><small>${esc(r.sub)}</small></button>`).join('') : '<button type="button" disabled>Ingen resultater</button>';
+  box.hidden = false;
+  box.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const r = all[+b.dataset.i]; box.hidden = true; $('#q').blur();
+    map.setView([r.lat, r.lng], 15); if (r.place) placeLayer.eachLayer(m => { if (m._pid === r.place.id) m.openPopup(); }); else setTemp(r.lat, r.lng, r.name); };
+}
+map.on('movestart', () => { $('#results').hidden = true; });
+
+/* ---------- start ---------- */
+renderTree(); applyLayers(); renderSync(); drawPlaces();
+if (!LS.get('seenIntro', false)) { LS.set('seenIntro', true); showPanel('layers'); }
+}

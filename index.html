@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Naturkort</title>
+<meta name="theme-color" content="#173d2b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Naturkort">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<div id="topbar">
+  <form id="search" autocomplete="off">
+    <input id="q" type="search" placeholder="Søg sted, sø, by …" aria-label="Søg">
+  </form>
+  <div id="results" hidden></div>
+</div>
+
+<div id="fabs">
+  <button id="bLayers" class="fab" title="Lag" aria-label="Lag">
+    <svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5Zm-7.6 8.3L2 12.5l10 5 10-5-2.4-1.2L12 15l-7.6-3.7Zm0 4.5L2 17l10 5 10-5-2.4-1.2L12 19.5l-7.6-3.7Z"/></svg>
+  </button>
+  <button id="bPlaces" class="fab" title="Mine steder" aria-label="Mine steder">
+    <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
+  </button>
+  <button id="bLocate" class="fab" title="Min position" aria-label="Min position">
+    <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm9 3h-2.1A7 7 0 0 0 13 5.1V3h-2v2.1A7 7 0 0 0 5.1 11H3v2h2.1a7 7 0 0 0 5.9 5.9V21h2v-2.1a7 7 0 0 0 5.9-5.9H21v-2Zm-9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z"/></svg>
+  </button>
+</div>
+
+<div id="status" hidden></div>
+
+<aside id="panel" hidden>
+  <header>
+    <nav>
+      <button data-tab="layers" class="on">Lag</button>
+      <button data-tab="places">Mine steder</button>
+    </nav>
+    <button id="close" aria-label="Luk">✕</button>
+  </header>
+  <section id="tab-layers">
+    <h3>Baggrundskort</h3>
+    <div id="bases"></div>
+    <label class="row"><input type="checkbox" id="labels"> Sted-, vej- og bynavne (på satellit)</label>
+    <div id="tree"></div>
+    <p class="fine">Friluftsdata (GeoFA – samme kilde som udinaturen.dk) vises fra zoom 11. Dronezoner: Trafikstyrelsen, hentes automatisk og opdateres ugentligt.
+      <button id="zoneRefresh" class="link">Opdater dronezoner nu</button></p>
+  </section>
+  <section id="tab-places" hidden>
+    <div id="sync"></div>
+    <h3>Vis kategorier</h3>
+    <div id="catFilter"></div>
+    <h3>Steder <span id="placeCount"></span></h3>
+    <div id="placeList"></div>
+    <div class="tools">
+      <button id="bExport" class="btn ghost">Eksportér (JSON)</button>
+      <label class="btn ghost">Importér<input type="file" id="fImport" accept=".json,application/json" hidden></label>
+    </div>
+  </section>
+</aside>
+
+<dialog id="dlg">
+  <form id="saveForm" method="dialog">
+    <h2 id="dlgTitle">Gem markering</h2>
+    <label>Navn<input id="fName" required maxlength="120"></label>
+    <label>Noter<textarea id="fNote" rows="4"></textarea></label>
+    <div class="lbl">Kategorier</div>
+    <div id="fCats"></div>
+    <div id="newCat">
+      <input id="ncName" placeholder="Ny kategori" maxlength="40">
+      <input id="ncColor" type="color" value="#e4572e" aria-label="Farve">
+      <button type="button" id="ncAdd" class="btn ghost">Tilføj</button>
+    </div>
+    <p class="fine" id="fCoord"></p>
+    <menu>
+      <button type="button" id="fCancel" class="btn ghost">Annullér</button>
+      <button type="submit" class="btn">Gem</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="catDlg">
+  <form method="dialog" id="catForm">
+    <h2>Rediger kategori</h2>
+    <label>Navn<input id="ceName" required maxlength="40"></label>
+    <label>Farve<input id="ceColor" type="color"></label>
+    <menu>
+      <button type="button" id="ceDel" class="btn danger">Slet</button>
+      <button type="button" id="ceCancel" class="btn ghost">Annullér</button>
+      <button type="submit" class="btn">Gem</button>
+    </menu>
+  </form>
+</dialog>
+
+<div id="toast" hidden></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
