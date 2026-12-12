@@ -305,7 +305,7 @@ function zoneText(z){
     ].filter(r => r[1]);
     return `<b>${ZNAME[p.Farve]}</b>: ${esc(name)}${band?' · <b>'+esc(band)+'-zone</b>':''}
       <div class="zwarn">${p.Farve == 5 ? 'Opmærksomhed – flyvning tilladt med forsigtighed' : 'Droneflyvning ikke tilladt uden tilladelse'}</div>
-      <details class="zdet"${allow!=null?' data-allow="'+allow+'" data-elev="'+(elev ?? '')+'"':''}><summary>${allow!=null?'A2-undtagelse og maks. flyvehøjde':'Detaljer'}</summary>
+      <details class="zdet"${allow!=null?' data-allow="'+allow+'" data-elev="'+(elev ?? '')+'"':''}><summary>${allow!=null?'A2-undtagelse – vis detaljer':'Vis detaljer'}</summary>
         ${ex?`<p>${esc(ex)}</p>`:''}${info?`<p>${esc(info)}</p>`:''}
         <table>${rows.map(r => `<tr><td>${r[0]}</td><td>${esc(r[1])}</td></tr>`).join('')}
         ${allow!=null && elev!=null?`<tr><td>Terræn her</td><td class="zground">henter …</td></tr><tr><td>Maks. højde (A2, vejledende)</td><td class="zmax">–</td></tr>`:''}</table>
@@ -480,8 +480,7 @@ function pointPopup({lat, lng, title, sub, place, onSave, onRemove}){
   if (!(place && place.addr)) reverse(lat, lng).then(a => { d.querySelector('.addr').textContent = a || 'Ingen adresse fundet'; if (place && a && !place.addr) { place.addr = a; } });
   fillZones(d, lat, lng);
   groundElev(lat, lng).then(g => {
-    d.querySelector('.elev').textContent = g == null ? 'Terrænhøjde: ukendt' : 'Terrænhøjde: ca. '+g.toFixed(0)+' m over havet (gennemsnit for stiplet felt)';
-    if (g != null && d.isConnected) showElevCell(lat, lng);
+    d.querySelector('.elev').textContent = g == null ? 'Terrænhøjde: ukendt' : 'Terrænhøjde: ca. '+g.toFixed(0)+' m over havet (vejledende)';
   });
   return d;
 }
@@ -497,6 +496,7 @@ async function fillZones(d, lat, lng){
   html += areas.map(a => `<div><i style="background:${(aKid[a.p.k]||{}).color||'#78716c'}"></i><span><b>${esc(clean(a.p.t))}</b>${clean(a.p.navn)?': '+esc(clean(a.p.navn)):''}</span></div>`).join('');
   box.innerHTML = html;
   const calc = [...box.querySelectorAll('.zdet[data-allow][data-elev]')].filter(d => d.dataset.elev !== '');
+  calc.forEach(d => { d.dataset.lat = lat; d.dataset.lng = lng; });
   if (calc.length) groundElev(lat, lng).then(g => calc.forEach(d => {
     const allow = +d.dataset.allow, elev = +d.dataset.elev, top = elev + allow;
     const gEl = d.querySelector('.zground'), mEl = d.querySelector('.zmax'), cEl = d.querySelector('.zcalc');
@@ -505,7 +505,6 @@ async function fillZones(d, lat, lng){
     gEl.textContent = 'ca. '+g.toFixed(0)+' m';
     mEl.innerHTML = max <= 0 ? '<b class="no">0 m – terrænet er over grænsen</b>' : '<b>ca. '+Math.floor(max)+' m over terræn</b>';
     cEl.innerHTML = `${elev.toFixed(1).replace('.', ',')} m (banehøjde) + ${allow} m − ${g.toFixed(0)} m (terræn) = ${(top-g).toFixed(0)} m${top-g > 120 ? ', begrænset af 120 m-reglen' : ''}. <b>Vejledende beregning.</b> Terrænhøjden er et gennemsnit for det stiplede felt på kortet (ca. 90 × 90 m) og kan afvige nogle meter i bakket terræn. Vurder selv højden på stedet.`;
-    if (!d.open && max > 0) d.querySelector('summary').textContent = 'A2: maks. ca. '+Math.floor(max)+' m – vis detaljer';
   }));
   if (CFG.wmsLayers.some(w => w.probe)) {
     const info = await wmsInfo(lat, lng);
@@ -514,7 +513,12 @@ async function fillZones(d, lat, lng){
 }
 
 // når detaljer foldes ud/ind i en popup, så tilpas placering
-document.addEventListener('toggle', e => { if (e.target.closest && e.target.closest('.leaflet-popup') && map._popup) map._popup.update(); }, true);
+document.addEventListener('toggle', e => {
+  const t = e.target; if (!t.closest) return;
+  // det stiplede højdefelt vises kun, mens A2-detaljerne er foldet ud
+  if (t.matches('.zdet[data-lat]')) { if (t.open) showElevCell(+t.dataset.lat, +t.dataset.lng); else if (elevCell) { map.removeLayer(elevCell); elevCell = null; } }
+  if (t.closest('.leaflet-popup') && map._popup) map._popup.update();
+}, true);
 
 /* terrænhøjde (Copernicus DEM via Open-Meteo, ca. 90 m opløsning) */
 const elevCache = new Map();
