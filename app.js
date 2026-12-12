@@ -364,15 +364,38 @@ function addLine(f){
   l.bindPopup(() => featurePopup(p, 'Rute', null), {maxWidth:320});
   l.on('click', () => { l.setStyle({weight:6}); setTimeout(() => l.setStyle({weight:3.5}), 1800); });
   l.addTo(lg(kid.id));
+  // længde-mærkat midt på ruten (vises fra zoom 13)
+  const lab = routeLabelPoint(f.geometry);
+  if (lab) {
+    const len = p.len || lab.len;
+    p.len = len;
+    const m = L.marker(lab.ll, {icon:L.divIcon({className:'rlab', html:`<span style="border-color:${kid.color}">${esc(fmtLen(len))}</span>`, iconSize:null}), keyboard:false, title:clean(p.navn)});
+    m.bindPopup(() => featurePopup(p, 'Rute', lab.ll), {maxWidth:320});
+    m.addTo(lg(kid.id));
+  }
 }
+const fmtLen = m => m >= 1000 ? (m/1000).toFixed(m >= 10000 ? 0 : 1).replace('.', ',')+' km' : Math.round(m)+' m';
+const hav = (a, b) => { const r = Math.PI/180, dLa = (b[1]-a[1])*r, dLo = (b[0]-a[0])*r; const x = Math.sin(dLa/2)**2 + Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin(dLo/2)**2; return 12742000*Math.asin(Math.sqrt(x)); };
+function routeLabelPoint(g){
+  const parts = g.type === 'MultiLineString' ? g.coordinates : g.type === 'LineString' ? [g.coordinates] : [];
+  let total = 0, best = null, bestLen = -1;
+  for (const ln of parts) { let l = 0; for (let i = 1; i < ln.length; i++) l += hav(ln[i-1], ln[i]); total += l; if (l > bestLen) { bestLen = l; best = ln; } }
+  if (!best || best.length < 2) return null;
+  let acc = 0; const half = bestLen/2;
+  for (let i = 1; i < best.length; i++) { const d = hav(best[i-1], best[i]); if (acc + d >= half) { const t = d ? (half-acc)/d : 0; return {ll:[best[i-1][1] + t*(best[i][1]-best[i-1][1]), best[i-1][0] + t*(best[i][0]-best[i-1][0])], len:total}; } acc += d; }
+  return {ll:[best[0][1], best[0][0]], len:total};
+}
+map.on('zoomend', () => map.getContainer().classList.toggle('show-rlab', map.getZoom() >= 13));
+map.getContainer().classList.toggle('show-rlab', map.getZoom() >= 13);
 function featurePopup(p, kind, ll){
   const d = document.createElement('div'); d.className = 'pp';
   const name = clean(p.navn) || clean(p.t);
-  const len = p.len ? (p.len >= 1000 ? (p.len/1000).toFixed(1).replace('.',',')+' km' : Math.round(p.len)+' m') : '';
+  const len = p.len ? fmtLen(p.len) : '';
   const desc = clean(p.lb) || clean(p.b);
   const links = [[p.link,'Mere info'],[p.gpx,'GPX'],[p.folder,'Folder']].filter(([u]) => safeUrl(u));
   d.innerHTML = `<h4>${esc(name)}</h4>
-    <div class="meta">${esc([clean(p.t), clean(p.u), len, clean(p.sv)].filter(Boolean).join(' · '))}${p.o?'<br>'+esc(clean(p.o)):''}</div>
+    ${kind==='Rute'&&len?`<div class="rlen">${esc(len)}</div>`:''}
+    <div class="meta">${esc([clean(p.t), clean(p.u), kind==='Rute'?'':len, clean(p.sv)].filter(Boolean).join(' · '))}${p.o?'<br>'+esc(clean(p.o)):''}</div>
     ${safeUrl(p.foto)?`<img src="${esc(safeUrl(p.foto))}" alt="" loading="lazy" onerror="this.remove()">`:''}
     ${desc?`<div class="desc">${esc(desc)}</div>`:''}
     ${links.length?`<div>${links.map(([u,t]) => `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener">${t}</a>`).join(' · ')}</div>`:''}

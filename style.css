@@ -103,3 +103,8 @@ input[type=color]{width:44px;height:40px;border:0;padding:0;background:none}
 .me-dot{width:18px;height:18px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px #1a73e855,0 1px 4px #0006}
 .tmp-pin svg,.pl-pin svg{filter:drop-shadow(0 2px 2px #0005)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.rlab{display:none}
+.show-rlab .rlab{display:block}
+.rlab span{display:inline-block;transform:translate(-50%,-50%);white-space:nowrap;background:#fff;border:2px solid;border-radius:10px;padding:1px 7px;font-size:12px;font-weight:700;color:#16211b;box-shadow:0 1px 3px #0004;cursor:pointer}
+.pp .rlen{font-size:20px;font-weight:700;margin:2px 0}
