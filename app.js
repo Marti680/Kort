@@ -31,7 +31,7 @@ const idb = {
 if (innerWidth < 700 || /iPhone|iPad|iPod/.test(navigator.userAgent)) L.GridLayer.mergeOptions({updateWhenZooming:false, updateWhenIdle:true, keepBuffer:1});
 Object.assign(L.Popup.prototype.options, {autoPanPaddingTopLeft:[10,70], autoPanPaddingBottomRight:[66,30]});
 const view = LS.get('view', {c:[56.17, 9.55], z:11});
-const map = L.map('map', {zoomControl:true, preferCanvas:false, tap:true}).setView(view.c, view.z);
+const map = L.map('map', {zoomControl:true, preferCanvas:false, tap:true, maxZoom:20}).setView(view.c, view.z);
 map.zoomControl.setPosition('bottomleft');
 L.control.scale({imperial:false, position:'bottomleft'}).addTo(map);
 map.on('moveend', () => { const c = map.getCenter(); LS.set('view', {c:[+c.lat.toFixed(5), +c.lng.toFixed(5)], z:map.getZoom()}); });
@@ -49,9 +49,9 @@ const cvPts = L.canvas({pane:'pts', padding:0.1, tolerance:6});
 /* baggrundskort */
 const esriAttr = 'Tiles © Esri — Esri, Maxar, Earthstar Geographics';
 const BASES = [
-  {id:'osm', name:'Basiskort (OpenStreetMap)', make:() => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'})},
-  {id:'topo', name:'Terrænkort (OpenTopoMap)', make:() => L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, maxNativeZoom:17, attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'})},
-  {id:'sat', name:'Satellit (Esri)', sat:true, make:() => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:19, attribution:esriAttr})}
+  {id:'osm', name:'Basiskort (OpenStreetMap)', make:() => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:20, maxNativeZoom:19, attribution:'© OpenStreetMap'})},
+  {id:'topo', name:'Terrænkort (OpenTopoMap)', make:() => L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:20, maxNativeZoom:17, attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'})},
+  {id:'sat', name:'Satellit (Esri)', sat:true, make:() => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:20, maxNativeZoom:19, attribution:esriAttr})}
 ];
 /* Dataforsyningen-nøgle: gemmes i appen (og synkroniseres), da nøglerne kun gælder 14 dage */
 const TOK_DAYS = 14;
@@ -65,8 +65,8 @@ function watchTiles(l){ l.on('tileerror', () => { if (++tileErr === 4) { toast('
 BASES.unshift({id:'dknf', dk:true, name:'Natur- og friluftskort (som udinaturen.dk)', make:() => dkWms('natur_friluftskort', 'Natur_Friluft_basis')});
 BASES.splice(1, 0, {id:'dkbasis', dk:true, name:'Basiskort Danmark (Klimadatastyrelsen)', make:() => dkWms('forvaltning2', 'Basis_kort')});
 const labelLayer = L.layerGroup([
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:19, opacity:0.9}),
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:19})
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:20, maxNativeZoom:19, opacity:0.9}),
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:20, maxNativeZoom:19})
 ]);
 const baseOk = b => b && (!b.dk || tok());
 let baseId = LS.get('base', tok() ? 'dknf' : 'osm'); if (!baseOk(BASES.find(b => b.id === baseId))) baseId = 'osm';
