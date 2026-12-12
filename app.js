@@ -357,16 +357,18 @@ function addArea(f){
   L.geoJSON(f, {renderer:cvAreas, interactive:false, style:{color:kid.color, weight:1.5, fillOpacity:0.12}}).addTo(lg(kid.id));
   loadedAreas.push({g:f.geometry, bb:bbox(f.geometry), p, id:kid.id});
 }
+let halo = null;
 function addLine(f){
   const p = f.properties; if (seen.l.has(p.id) || !f.geometry) return; seen.l.add(p.id);
   const kid = rKid[p.k] || {id:'rother', color:'#78716c'};
   const l = L.geoJSON(f, {renderer:cvLines, bubblingMouseEvents:false, style:{color:kid.color, weight:3.5, opacity:0.85}});
   l.bindPopup(() => featurePopup(p, 'Rute', null), {maxWidth:320});
   l.on('popupopen', () => {
-    l.setStyle({weight:7, opacity:1}); l.bringToFront();
+    l.setStyle({weight:6, opacity:1}); l.bringToFront();
+    if (halo) map.removeLayer(halo); halo = L.geoJSON(f, {pane:'areas', interactive:false, style:{color:'#facc15', weight:16, opacity:0.95, lineCap:'round'}}).addTo(map);
     setTimeout(() => { const b = l.getBounds(); if (!map.getBounds().contains(b)) map.fitBounds(b, {paddingTopLeft:[20, 70], paddingBottomRight:[20, (isMobile() && !$('#sheet').hidden ? $('#sheet').offsetHeight : 0) + 20], maxZoom:15}); }, 60);
   });
-  l.on('popupclose', () => l.setStyle({weight:3.5, opacity:0.85}));
+  l.on('popupclose', () => { l.setStyle({weight:3.5, opacity:0.85}); if (halo) { map.removeLayer(halo); halo = null; } });
   l.addTo(lg(kid.id));
   // længde-mærkat midt på ruten (vises fra zoom 13)
   const lab = routeLabelPoint(f.geometry);
