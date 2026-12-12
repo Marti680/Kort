@@ -24,3 +24,12 @@ alter table public.nk_places enable row level security;
 -- Hver bruger kan kun se og ændre sine egne rækker
 create policy "egne kategorier" on public.nk_categories for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "egne steder" on public.nk_places for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Indstillinger (Dataforsyningen-nøgle synkroniseres mellem enheder)
+create table if not exists public.nk_settings (
+  user_id uuid primary key default auth.uid() references auth.users(id) on delete cascade,
+  df_token text,
+  df_token_at timestamptz
+);
+alter table public.nk_settings enable row level security;
+create policy "egne indstillinger" on public.nk_settings for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

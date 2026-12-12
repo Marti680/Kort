@@ -4,8 +4,9 @@ window.NK_CONFIG = {
   supabaseUrl: 'https://naidmgaejremplaqbeau.supabase.co',
   supabaseKey: 'sb_publishable_IXy4771Faj5_lHOdcjbtnQ_EE-foJNt',   // anon / publishable key – må gerne være offentlig
 
-  // Dataforsyningen-token (gratis, valgfrit). Giver danske skærmkort, luftfoto, skyggekort og præcise adresser.
-  dfToken: '',
+  // Dataforsyningen-nøgle (gælder 14 dage). Nye nøgler indsættes i appen under Lag – ikke her.
+  dfToken: 'sNgPwhEdzhOGTKfzNqWzuLBShvnSPltBoMzATHccMPRaFqDoTcXUNjgnYUACxtBe',
+  dfTokenAt: '2026-12-12T12:33:00+01:00',
 
   // Offentlige arealer fra MiljøGIS (Naturstyrelsen, profilen "skovdrift"). probe:true = vises som ja/nej i popuppen.
   wmsLayers: [

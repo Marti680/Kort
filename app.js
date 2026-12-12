@@ -52,20 +52,26 @@ const BASES = [
   {id:'topo', name:'Terrænkort (OpenTopoMap)', make:() => L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, maxNativeZoom:17, attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'})},
   {id:'sat', name:'Satellit (Esri)', sat:true, make:() => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:19, attribution:esriAttr})}
 ];
-if (CFG.dfToken) {
-  const wms = (svc, layers, name, extra={}) => L.tileLayer.wms('https://api.dataforsyningen.dk/'+svc+'?token='+encodeURIComponent(CFG.dfToken), Object.assign({layers, format:'image/png', maxZoom:20, attribution:'© Klimadatastyrelsen', tileSize:512, zoomOffset:-1}, extra));
-  BASES.unshift({id:'dk', name:'Skærmkort (Klimadatastyrelsen)', make:() => wms('topo_skaermkort_DAF', 'dtk_skaermkort')});
-  BASES.push({id:'dkorto', name:'Luftfoto Danmark (forår)', sat:true, make:() => wms('orto_foraar_DAF', 'orto_foraar', 'Luftfoto', {format:'image/jpeg'})});
-  BASES.push({id:'dkhill', name:'Terræn – skyggekort (DHM)', make:() => wms('dhm_DAF', 'dhm_terraen_skyggekort')});
-}
+/* Dataforsyningen-nøgle: gemmes i appen (og synkroniseres), da nøglerne kun gælder 14 dage */
+const TOK_DAYS = 14;
+let dfTok = LS.get('dfTok', null) || (CFG.dfToken ? {t:CFG.dfToken, at:CFG.dfTokenAt || null} : null);
+const tok = () => dfTok && dfTok.t ? dfTok.t : '';
+const tokExpired = () => dfTok && dfTok.at && Date.now() - new Date(dfTok.at) > TOK_DAYS*864e5;
+const dfUrl = svc => 'https://api.dataforsyningen.dk/wms/'+svc+'?token='+encodeURIComponent(tok());
+const dkWms = (svc, layers, extra={}) => watchTiles(L.tileLayer.wms(dfUrl(svc), Object.assign({layers, format:'image/png', maxZoom:20, attribution:'© Klimadatastyrelsen', tileSize:512, zoomOffset:-1}, extra)));
+let tileErr = 0;
+function watchTiles(l){ l.on('tileerror', () => { if (++tileErr === 4) { toast('Dataforsyningen afviser nøglen – den er nok udløbet. Indsæt en ny under Lag.'); renderTok(); } }); l.on('tileload', () => { tileErr = 0; }); return l; }
+BASES.unshift({id:'dknf', dk:true, name:'Natur- og friluftskort (som udinaturen.dk)', make:() => dkWms('natur_friluftskort', 'Natur_Friluft_basis')});
+BASES.splice(1, 0, {id:'dkbasis', dk:true, name:'Basiskort Danmark (Klimadatastyrelsen)', make:() => dkWms('forvaltning2', 'Basis_kort')});
 const labelLayer = L.layerGroup([
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:19, opacity:0.9}),
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {pane:'labels', maxZoom:19})
 ]);
-let baseId = LS.get('base', BASES[0].id); if (!BASES.some(b => b.id === baseId)) baseId = BASES[0].id;
+const baseOk = b => b && (!b.dk || tok());
+let baseId = LS.get('base', 'osm'); if (!baseOk(BASES.find(b => b.id === baseId))) baseId = 'osm';
 let baseLayer = null;
 function setBase(id){
-  const b = BASES.find(x => x.id === id) || BASES[0];
+  let b = BASES.find(x => x.id === id); if (!baseOk(b)) b = BASES.find(x => x.id === 'osm');
   if (baseLayer) map.removeLayer(baseLayer);
   baseLayer = b.make().addTo(map); baseLayer.bringToBack();
   baseId = b.id; LS.set('base', b.id);
@@ -77,7 +83,8 @@ function syncLabels(){
   if (on && !map.hasLayer(labelLayer)) labelLayer.addTo(map);
   if (!on && map.hasLayer(labelLayer)) map.removeLayer(labelLayer);
 }
-$('#bases').innerHTML = BASES.map(b => `<label class="row"><input type="radio" name="base" value="${b.id}"${b.id===baseId?' checked':''}> ${esc(b.name)}</label>`).join('');
+function renderBases(){ $('#bases').innerHTML = BASES.map(b => `<label class="row"><input type="radio" name="base" value="${b.id}"${b.id===baseId?' checked':''}${baseOk(b)?'':' disabled'}> ${esc(b.name)}${baseOk(b)?'':' <small class="fine">(kræver nøgle)</small>'}</label>`).join(''); }
+renderBases();
 $('#bases').addEventListener('change', e => setBase(e.target.value));
 $('#labels').checked = LS.get('labels', true);
 $('#labels').addEventListener('change', () => { LS.set('labels', $('#labels').checked); syncLabels(); });
@@ -113,6 +120,13 @@ const TREE = [
     ...CFG.wmsLayers.map(w => ({id:'w_'+w.id, name:w.name, sw:w.color||'#0f766e', on:w.on ?? !!w.probe})),
     ...AREAS.map(([k,n,c,on]) => ({id:typeof k==='number'?'a'+k:k, name:n, sw:c, on}))]}
 ];
+const DKW = [
+  {id:'dkmatr', dk:true, name:'Matrikelskel (ejendomsgrænser)', svc:'forvaltning2', layers:'Matrikel', color:'#c2410c', opacity:0.9},
+  {id:'dkkurv', dk:true, name:'Højdekurver', svc:'natur_friluftskort', layers:'Hoejdekurver', color:'#92400e', opacity:0.8},
+  {id:'dknavn', dk:true, name:'Sted- og vejnavne (dansk)', svc:'forvaltning2', layers:'Stednavne_basiskort,Vejnavne_ortofoto', color:'#334155', opacity:1}
+];
+const allWms = () => [...CFG.wmsLayers, ...DKW];
+TREE.push({id:'dk', name:'Danske kortlag (kræver nøgle)', kids:DKW.map(w => ({id:'w_'+w.id, name:w.name, sw:w.color}))});
 const defaults = {}; TREE.forEach(g => g.kids.forEach(k => defaults[k.id] = !!k.on));
 const enabled = Object.assign(defaults, LS.get('layers', {}));
 const openGroups = new Set(LS.get('openGroups', []));
@@ -155,9 +169,13 @@ function applyLayers(){
 /* ---------- WMS (offentlige arealer, fx MiljøGIS) ---------- */
 const wmsObjs = {};
 function wmsApply(){
-  CFG.wmsLayers.forEach(w => {
+  allWms().forEach(w => {
     const id = 'w_'+w.id;
-    if (!wmsObjs[id]) wmsObjs[id] = L.tileLayer.wms(w.url, Object.assign({layers:w.layers, format:'image/png', transparent:true, opacity:w.opacity ?? 0.55, maxZoom:20, tileSize:512, zoomOffset:-1, pane:'areas'}, w.params||{}));
+    if (w.dk && !tok()) { if (wmsObjs[id] && map.hasLayer(wmsObjs[id])) map.removeLayer(wmsObjs[id]); return; }
+    if (!wmsObjs[id]) {
+      wmsObjs[id] = L.tileLayer.wms(w.dk ? dfUrl(w.svc) : w.url, Object.assign({layers:w.layers, format:'image/png', transparent:true, opacity:w.opacity ?? 0.55, maxZoom:20, tileSize:512, zoomOffset:-1, pane:w.dk?'labels':'areas'}, w.params||{}));
+      if (w.dk) watchTiles(wmsObjs[id]);
+    }
     const l = wmsObjs[id];
     if (enabled[id] && !map.hasLayer(l)) l.addTo(map);
     if (!enabled[id] && map.hasLayer(l)) map.removeLayer(l);
@@ -177,6 +195,25 @@ async function wmsInfo(lat, lng){
     } catch { out.push({name:w.name, hit:null, order:CFG.wmsLayers.indexOf(w)}); }
   }));
   return out.sort((a, b) => a.order - b.order);
+}
+
+/* ---------- nøgle-indstilling ---------- */
+function setToken(t, at, fromSync){
+  dfTok = t ? {t, at:at || now()} : null; LS.set('dfTok', dfTok); tileErr = 0;
+  Object.keys(wmsObjs).forEach(id => { if (allWms().find(w => 'w_'+w.id === id && w.dk)) { if (map.hasLayer(wmsObjs[id])) map.removeLayer(wmsObjs[id]); delete wmsObjs[id]; } });
+  renderBases(); setBase(LS.get('base', baseId)); wmsApply(); renderTok();
+  if (!fromSync) { tokDirty = true; queueSync(); }
+}
+let tokDirty = false;
+function renderTok(){
+  const box = $('#tok'); if (!box) return;
+  const exp = dfTok && dfTok.at ? new Date(new Date(dfTok.at).getTime() + TOK_DAYS*864e5) : null;
+  const st = !tok() ? 'Ingen nøgle – danske kort er slået fra.' : tokExpired() || tileErr >= 4 ? '<b style="color:#b3261e">Nøglen er udløbet eller afvist.</b> Opret en ny og indsæt den her.' : exp ? 'Gælder til ca. '+exp.toLocaleDateString('da-DK')+'.' : 'Nøgle indsat.';
+  box.innerHTML = `<h3>Dataforsyningen-nøgle</h3><p class="fine">${st} Nøglen oprettes gratis på <a href="https://dataforsyningen.dk" target="_blank" rel="noopener">dataforsyningen.dk</a> under API-nøgler og gælder højst ${TOK_DAYS} dage.${sb?' Den synkroniseres til dine andre enheder.':''}</p>
+    <form id="tokForm" class="r" style="display:flex;gap:6px"><input id="tokIn" style="flex:1;border:1px solid var(--line);border-radius:8px;padding:8px" placeholder="Indsæt ny nøgle" autocomplete="off"><button class="btn sm">Gem</button></form>
+    ${tok()?'<button type="button" id="tokDel" class="link fine">Fjern nøgle</button>':''}`;
+  $('#tokForm').addEventListener('submit', e => { e.preventDefault(); const v = clean($('#tokIn').value); if (v.length < 20) return toast('Det ligner ikke en nøgle'); setToken(v); toast('Nøgle gemt'); });
+  const d = $('#tokDel'); if (d) d.addEventListener('click', () => setToken(null));
 }
 
 /* ---------- dronezoner ---------- */
@@ -344,10 +381,6 @@ async function reverse(lat, lng){
   const k = lat.toFixed(5)+','+lng.toFixed(5); if (addrCache.has(k)) return addrCache.get(k);
   let s = '';
   try {
-    if (CFG.dfToken) {
-      const r = await fetch(`https://api.dataforsyningen.dk/adgangsadresser/reverse?x=${lng}&y=${lat}&struktur=mini&token=${encodeURIComponent(CFG.dfToken)}`);
-      if (r.ok) { const j = await r.json(); s = j.betegnelse || ''; }
-    }
     if (!s) {
       const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=jsonv2&accept-language=da&zoom=17`);
       const j = await r.json(); const a = j.address || {};
@@ -607,6 +640,18 @@ async function sync(manual){
     const dc = data.cats.filter(c => c._dirty), dp = data.places.filter(p => p._dirty);
     if (dc.length) { const {error} = await sb.from('nk_categories').upsert(dc.map(c => pick(c, CAT_COLS))); if (error) throw error; dc.forEach(c => delete c._dirty); }
     if (dp.length) { const {error} = await sb.from('nk_places').upsert(dp.map(p => pick(p, PL_COLS))); if (error) throw error; dp.forEach(p => delete p._dirty); }
+    try {
+      const rs = await sb.from('nk_settings').select('df_token,df_token_at').maybeSingle();
+      if (!rs.error) {
+        const r = rs.data;
+        const localAt = dfTok && dfTok.at ? new Date(dfTok.at) : new Date(0);
+        if (r && r.df_token && new Date(r.df_token_at) > localAt && !tokDirty) { if (r.df_token !== tok()) setToken(r.df_token, r.df_token_at, true); }
+        else if (tokDirty || (dfTok && (!r || new Date(r.df_token_at || 0) < localAt))) {
+          const up = await sb.from('nk_settings').upsert({user_id:session.user.id, df_token:tok() || null, df_token_at:dfTok ? dfTok.at : now()});
+          if (!up.error) tokDirty = false;
+        }
+      }
+    } catch {}
     lastSync = now(); LS.set('lastSync', lastSync); saveLocal(); drawPlaces();
     if (manual) toast('Synkroniseret');
   } catch (e) { toast('Synk fejlede: '+(e.message || e)); }
@@ -649,6 +694,7 @@ async function search(){
 map.on('movestart', () => { $('#results').hidden = true; });
 
 /* ---------- start ---------- */
-renderTree(); applyLayers(); renderSync(); drawPlaces();
+renderTree(); applyLayers(); renderSync(); drawPlaces(); renderTok();
+if (tokExpired()) setTimeout(() => toast('Dataforsyningen-nøglen er udløbet – indsæt en ny under Lag'), 1500);
 if (!LS.get('seenIntro', false)) { LS.set('seenIntro', true); showPanel('layers'); }
 }
