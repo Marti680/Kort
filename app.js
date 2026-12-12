@@ -263,6 +263,11 @@ function drawZones(c){
     L.geoJSON(f, {renderer:cvZones, interactive:false, style:{color:ZC.zn, weight:1.5, dashArray:active?null:'5 5', fillOpacity:active?0.18:0.06}}).addTo(lg('zn'));
     list.push({kind:'poly', g:f.geometry, bb:bbox(f.geometry), p, key:'zn', active});
   }
+  // ringzoner (fx 0–2, 2–3, 3–4 km): find indre radius pr. lokalitet
+  const bufM = p => { const b = parseFloat(p.Bufferzone); if (!isFinite(b)) return null; return String(p.Enhed) === '1000' ? b : b*1000; };
+  const groups = {};
+  list.forEach(z => { if (z.kind !== 'poly' || z.key === 'zn') return; const k = (z.p.ICAO || z.p.title || '')+'|'+z.p.Farve+'|'+z.p.Paragraf; (groups[k] = groups[k] || []).push(z); z.outer = bufM(z.p); });
+  Object.values(groups).forEach(g => g.forEach(z => { const inner = g.map(o => o.outer).filter(o => o != null && z.outer != null && o < z.outer); z.inner = inner.length ? Math.max(...inner) : 0; }));
   zoneData = {t:c.t, list};
   $('#zoneRefresh').textContent = 'Opdater dronezoner nu (hentet '+new Date(c.t).toLocaleDateString('da-DK')+')';
 }
@@ -284,8 +289,30 @@ function zonesAt(lat, lng){
   }
   return hits;
 }
+const fmtR = m => m >= 1000 ? (m/1000).toLocaleString('da-DK')+' km' : Math.round(m)+' m';
+const a2Allow = p => { const m = /højst\s*(\d+)\s*m\s*over\s*banekot/i.exec(p.undtagelsesText || ''); return m ? +m[1] : null; };
 function zoneText(z){
   const p = z.p;
+  if (z.kind === 'poly' && z.key !== 'zn' && p.Farve != null) {
+    const band = z.outer ? (z.inner ? fmtR(z.inner).replace(' km','')+'–'+fmtR(z.outer) : '0–'+fmtR(z.outer)) : '';
+    const name = clean(p.title) || clean(p.typeId), type = clean(p.typeId);
+    const allow = a2Allow(p), elev = isFinite(p.Elevation_meter) && p.Elevation_meter != null ? +p.Elevation_meter : null;
+    const ex = clean(p.undtagelsesText), info = clean(p.InfoTekst);
+    const notam = safeUrl(p.NOTAMS_url) && /lat=5[4-8]\./.test(p.NOTAMS_url) ? safeUrl(p.NOTAMS_url) : '';
+    const rows = [
+      ['Type', type], ['Zone', band ? band+' fra '+(clean(p.ICAO) || 'objektet') : ''], ['Paragraf', p.Paragraf ? '§ '+p.Paragraf : ''],
+      ['Banehøjde', elev != null ? elev.toFixed(1).replace('.', ',')+' m' : '']
+    ].filter(r => r[1]);
+    return `<b>${ZNAME[p.Farve]}</b>: ${esc(name)}${band?' · <b>'+esc(band)+'-zone</b>':''}
+      <div class="zwarn">${p.Farve == 5 ? 'Opmærksomhed – flyvning tilladt med forsigtighed' : 'Droneflyvning ikke tilladt uden tilladelse'}</div>
+      <details class="zdet"${allow!=null?' data-allow="'+allow+'" data-elev="'+(elev ?? '')+'"':''}><summary>${allow!=null?'A2-undtagelse og maks. flyvehøjde':'Detaljer'}</summary>
+        ${ex?`<p>${esc(ex)}</p>`:''}${info?`<p>${esc(info)}</p>`:''}
+        <table>${rows.map(r => `<tr><td>${r[0]}</td><td>${esc(r[1])}</td></tr>`).join('')}
+        ${allow!=null && elev!=null?`<tr><td>Terræn her</td><td class="zground">henter …</td></tr><tr><td>Maks. højde (A2)</td><td class="zmax">–</td></tr>`:''}</table>
+        ${allow!=null && elev!=null?`<p class="fine zcalc"></p>`:''}
+        <p>${[safeUrl(p.AnsoegningsLink)?`<a href="${esc(safeUrl(p.AnsoegningsLink))}" target="_blank" rel="noopener">Ansøg om tilladelse</a>`:'', notam?`<a href="${esc(notam)}" target="_blank" rel="noopener">NOTAM (Naviair)</a>`:''].filter(Boolean).join(' · ')}</p>
+      </details>`;
+  }
   if (z.key === 'zn') return `<b>Grøn – ${esc(clean(p.Temanavn))}</b>: ${esc(clean(p['Fuglebeskyttelsesområder_og_Hab']))}${p.Restriktionsperiode_?' · '+esc(clean(p.Restriktionsperiode_)):''} · ${z.active?'<b>aktiv nu</b>':'ikke aktiv nu'}${safeUrl(p.URL)?` · <a href="${esc(safeUrl(p.URL))}" target="_blank" rel="noopener">læs mere</a>`:''}`;
   const extra = [clean(p.ICAO), p.Kommentar ? clean(p.Kommentar) : ''].filter(Boolean).join(' · ');
   return `<b>${ZNAME[p.Farve]}</b>: ${esc(clean(p.title) || clean(p.typeId))}${clean(p.title)&&clean(p.typeId)&&!/^\d+$/.test(clean(p.typeId))?' ('+esc(clean(p.typeId))+')':''}${extra?' · '+esc(extra):''}`;
@@ -441,6 +468,7 @@ function pointPopup({lat, lng, title, sub, place, onSave, onRemove}){
     ${place&&place.note?`<div class="note">${esc(place.note)}</div>`:''}
     <div class="addr">${place&&place.addr?esc(place.addr):'<span class="fine">Finder adresse …</span>'}</div>
     <div class="co"><span>${fmt(lat, lng)}</span></div>
+    <div class="fine elev">Terrænhøjde: henter …</div>
     <div class="zones"><span class="fine">Tjekker dronezoner …</span></div>
     <div class="acts"></div>`;
   d.querySelector('.co').append(btn('Kopiér', 'btn ghost sm', () => copy(fmt(lat, lng))));
@@ -451,6 +479,7 @@ function pointPopup({lat, lng, title, sub, place, onSave, onRemove}){
   if (onRemove) acts.append(btn(place ? 'Slet' : 'Fjern', place ? 'btn danger' : 'btn ghost', onRemove));
   if (!(place && place.addr)) reverse(lat, lng).then(a => { d.querySelector('.addr').textContent = a || 'Ingen adresse fundet'; if (place && a && !place.addr) { place.addr = a; } });
   fillZones(d, lat, lng);
+  groundElev(lat, lng).then(g => { d.querySelector('.elev').textContent = g == null ? 'Terrænhøjde: ukendt' : 'Terrænhøjde: ca. '+g.toFixed(0)+' m over havet'; });
   return d;
 }
 async function fillZones(d, lat, lng){
@@ -461,12 +490,33 @@ async function fillZones(d, lat, lng){
   let html = hits.length
     ? hits.map(z => `<div><i style="background:${ZC[z.key]}"></i><span>${zoneText(z)}</span></div>`).join('')
     : `<div><i style="background:#9ca3af"></i><span>Ingen dronezone her ifølge Trafikstyrelsens data${zoneData?' ('+new Date(zoneData.t).toLocaleDateString('da-DK')+')':''}. Tjek altid NOTAM før flyvning.</span></div>`;
+  html += '';
   html += areas.map(a => `<div><i style="background:${(aKid[a.p.k]||{}).color||'#78716c'}"></i><span><b>${esc(clean(a.p.t))}</b>${clean(a.p.navn)?': '+esc(clean(a.p.navn)):''}</span></div>`).join('');
   box.innerHTML = html;
+  const calc = [...box.querySelectorAll('.zdet[data-allow][data-elev]')].filter(d => d.dataset.elev !== '');
+  if (calc.length) groundElev(lat, lng).then(g => calc.forEach(d => {
+    const allow = +d.dataset.allow, elev = +d.dataset.elev, top = elev + allow;
+    const gEl = d.querySelector('.zground'), mEl = d.querySelector('.zmax'), cEl = d.querySelector('.zcalc');
+    if (g == null) { gEl.textContent = 'ukendt'; mEl.textContent = 'kan ikke beregnes'; return; }
+    const max = Math.min(120, top - g);
+    gEl.textContent = 'ca. '+g.toFixed(0)+' m';
+    mEl.innerHTML = max <= 0 ? '<b class="no">0 m – terrænet er over grænsen</b>' : '<b>ca. '+Math.floor(max)+' m over terræn</b>';
+    cEl.textContent = `${elev.toFixed(1).replace('.', ',')} m (banehøjde) + ${allow} m − ${g.toFixed(0)} m (terræn) = ${(top-g).toFixed(0)} m${top-g > 120 ? ', begrænset af 120 m-reglen' : ''}. Terrænhøjden er omtrentlig (90 m højdemodel) – hold god margin.`;
+    if (!d.open && max > 0) d.querySelector('summary').textContent = 'A2: maks. ca. '+Math.floor(max)+' m – vis detaljer';
+  }));
   if (CFG.wmsLayers.some(w => w.probe)) {
     const info = await wmsInfo(lat, lng);
     box.insertAdjacentHTML('beforeend', info.map(i => `<div><i style="background:${i.hit?i.color:'#d1d5db'}"></i><span>${esc(i.name)}: ${i.hit===null?'kunne ikke tjekkes':i.hit?'<b>ja</b>':'nej'}</span></div>`).join(''));
   }
+}
+
+/* terrænhøjde (Copernicus DEM via Open-Meteo, ca. 90 m opløsning) */
+const elevCache = new Map();
+async function groundElev(lat, lng){
+  const k = lat.toFixed(4)+','+lng.toFixed(4); if (elevCache.has(k)) return elevCache.get(k);
+  let v = null;
+  try { const j = await (await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lat.toFixed(5)}&longitude=${lng.toFixed(5)}`)).json(); v = Array.isArray(j.elevation) && isFinite(j.elevation[0]) ? +j.elevation[0] : null; } catch {}
+  elevCache.set(k, v); return v;
 }
 
 /* midlertidig markering */
