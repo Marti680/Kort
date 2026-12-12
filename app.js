@@ -317,7 +317,7 @@ function geofaLoad(){
   pendingCells = want.sort((a, b) => a.d - b.d);
   pumpCells();
 }
-let pendingCells = [];
+let pendingCells = []; const retries = new Map();
 function pumpCells(){
   while (geofaQueue < MAXPAR && pendingCells.length) {
     const {key, x, y} = pendingCells.shift(); if (cells.has(key)) continue;
@@ -335,7 +335,11 @@ async function loadCell(key, w, s, e, n){
     ]);
     pts.forEach(addPoint); areas.forEach(addArea); lines.forEach(addLine);
     cells.set(key, 'done');
-  } catch (err) { cells.delete(key); toast('Fejl ved hentning af friluftsdata'); }
+  } catch (err) {
+    // GeoFA afviser ved spidsbelastning – prøv feltet igen senere (max 3 gange)
+    const n = (retries.get(key) || 0) + 1; retries.set(key, n); cells.delete(key);
+    if (n <= 3) setTimeout(geofaLoad, 2000*n); else if (n === 4) toast('Nogle friluftsdata kunne ikke hentes – flyt kortet for at prøve igen');
+  }
   if (--geofaQueue === 0 && !pendingCells.length) status('gl');
   pumpCells();
 }
