@@ -451,7 +451,11 @@ function featurePopup(p, kind, ll){
   const name = clean(p.navn) || clean(p.t);
   const len = p.len ? fmtLen(p.len) : '';
   const desc = clean(p.lb) || clean(p.b);
-  const links = [[p.link,'Mere info'],[p.gpx,'GPX'],[p.folder,'Folder']].filter(([u]) => safeUrl(u));
+  // direkte link til samme sted/rute på udinaturen.dk (samme id som i GeoFA)
+  const slug = encodeURIComponent((clean(p.t) || 'sted').toLowerCase().replace(/\s+/g, '-'));
+  const udn = p.id ? (kind === 'Rute' ? `https://udinaturen.dk/rute/${slug}/?routeid=${encodeURIComponent(p.id)}` : `https://udinaturen.dk/facilitet/${slug}/?id=${encodeURIComponent(p.id)}`) : '';
+  const own = safeUrl(p.link) && !/^https?:\/\/(www\.)?udinaturen\.dk\/?$/i.test(safeUrl(p.link)) ? safeUrl(p.link) : '';
+  const links = [[udn,'Se på udinaturen.dk'],[own,'Ejers hjemmeside'],[p.gpx,'GPX'],[p.folder,'Folder']].filter(([u]) => safeUrl(u));
   d.innerHTML = `<h4>${esc(name)}</h4>
     ${kind==='Rute'&&len?`<div class="rlen">${esc(len)}</div>`:''}
     <div class="meta">${esc([clean(p.t), clean(p.u), kind==='Rute'?'':len, clean(p.sv)].filter(Boolean).join(' · '))}${p.o?'<br>'+esc(clean(p.o)):''}</div>
