@@ -366,7 +366,7 @@ function addLine(f){
   l.addTo(lg(kid.id));
   // længde-mærkat midt på ruten (vises fra zoom 13)
   const lab = routeLabelPoint(f.geometry);
-  if (lab) {
+  if (lab && (p.len || lab.len) >= 200) {
     const len = p.len || lab.len;
     p.len = len;
     const m = L.marker(lab.ll, {icon:L.divIcon({className:'rlab', html:`<span style="border-color:${kid.color}">${esc(fmtLen(len))}</span>`, iconSize:null}), keyboard:false, title:clean(p.navn)});
