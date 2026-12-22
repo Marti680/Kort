@@ -477,11 +477,20 @@ function featurePopup(p, kind, ll){
   const acts = d.querySelector('.acts');
   const at = () => ll || (map._popup && map._popup.getLatLng());
   acts.append(btn('Markér her', 'btn ghost', () => { const a = at(); map.closePopup(); setTemp(a.lat, a.lng, name); }));
-  acts.append(link('Apple Maps', () => { const a = at(); return appleUrl(a.lat, a.lng, name); }));
+  { const a = ll ? {lat:ll[0] ?? ll.lat, lng:ll[1] ?? ll.lng} : at(); if (a) acts.append(navLink(a.lat, a.lng, name)); }
   return d;
 }
 function btn(text, cls, fn){ const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; b.addEventListener('click', fn); return b; }
-function link(text, hrefFn, cls='btn ghost'){ const a = document.createElement('a'); a.className = cls; a.textContent = text; a.target = '_blank'; a.rel = 'noopener'; a.addEventListener('pointerdown', () => a.href = hrefFn()); a.href = '#'; a.addEventListener('click', () => a.href = hrefFn()); return a; }
+function link(text, href, cls='btn ghost', newTab=true){ const a = document.createElement('a'); a.className = cls; a.textContent = text; a.href = href; if (newTab) { a.target = '_blank'; a.rel = 'noopener'; } return a; }
+// rutevejledning: iPhone/iPad → Kort-appen direkte, Android → Google Maps, PC → Apple Maps i browseren
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/.test(navigator.userAgent);
+function navLink(lat, lng, name){
+  const c = lat.toFixed(6)+','+lng.toFixed(6);
+  if (isIOS) return link('Rute i Kort', `maps://?daddr=${c}&dirflg=d`, 'btn ghost', false);
+  if (isAndroid) return link('Rute i Google Maps', `https://www.google.com/maps/dir/?api=1&destination=${c}`, 'btn ghost', false);
+  return link('Apple Maps', `https://maps.apple.com/?daddr=${c}&dirflg=d${name?'&q='+encodeURIComponent(name):''}`);
+}
 map.on('moveend', geofaLoad);
 
 /* ---------- punktinfo (midlertidig markering / position / gemt sted) ---------- */
@@ -514,8 +523,8 @@ function pointPopup({lat, lng, title, sub, place, onSave, onRemove}){
     <div class="acts"></div>`;
   d.querySelector('.co').append(btn('Kopiér', 'btn ghost sm', () => copy(fmt(lat, lng))));
   const acts = d.querySelector('.acts');
-  acts.append(link('Dronezonekort', () => zoneMapUrl(lat, lng)));
-  acts.append(link('Apple Maps', () => appleUrl(lat, lng, place && place.name)));
+  acts.append(link('Dronezonekort', zoneMapUrl(lat, lng)));
+  acts.append(navLink(lat, lng, place && place.name));
   if (onSave) acts.append(btn(place ? 'Rediger' : 'Gem', 'btn', onSave));
   if (onRemove) acts.append(btn(place ? 'Slet' : 'Fjern', place ? 'btn danger' : 'btn ghost', onRemove));
   if (!(place && place.addr)) reverse(lat, lng).then(a => { d.querySelector('.addr').textContent = a || 'Ingen adresse fundet'; if (place && a && !place.addr) { place.addr = a; } });
