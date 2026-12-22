@@ -134,3 +134,27 @@ body:has(#sheet:not([hidden])) #status{display:none}
 #initials{font-weight:700;font-size:16px;color:var(--acc);letter-spacing:.5px}
 .fab.user{background:#e8f0ea}.fab.user.on{background:var(--acc)}.fab.on #initials{color:#fff}
 .lrow{display:grid;grid-template-columns:1fr 1fr;gap:8px}.lrow .btn{padding:0 8px}
+
+/* tur */
+.tstop span{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#7c3aed;color:#fff;font-weight:700;font-size:13px;border:2px solid #fff;box-shadow:0 1px 4px #0006}
+.tstop.next span{background:#e4572e;transform:scale(1.15)}
+.tstop.done span{background:#9ca3af}
+.tnext{background:var(--soft);border-radius:12px;padding:10px 12px;margin:8px 0;display:flex;flex-direction:column;gap:8px}
+.tnext small{display:block;color:var(--mut);font-size:12px}.tnext b{font-size:16px}
+.tacts{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.tacts .btn{flex:1 1 auto}
+.tlist{list-style:none;margin:8px 0;padding:0}
+.tlist li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--soft);cursor:pointer}
+.tlist li.done{opacity:.55}.tlist li.next .tnum{background:#e4572e}
+.tnum{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#7c3aed;color:#fff;font-weight:700;font-size:12.5px;margin-top:2px}
+.tbody{flex:1}.tbody b{display:block}.tbody small{color:var(--mut)}
+.tbtns{display:flex;gap:2px}.tbtns button{width:34px;height:36px;border:0;border-radius:8px;background:var(--soft);color:var(--acc)}
+.tbtns button:disabled{opacity:.35}
+.tnear summary{font-size:12.5px;color:var(--acc);cursor:pointer;padding:3px 0}
+.tnear .tr{display:grid;grid-template-columns:1fr auto;gap:0 8px;padding:4px 0;font-size:13px;border-top:1px dashed var(--line)}
+.tnear .tr small{grid-column:1;color:var(--mut)}.tnear .tr a{grid-row:1/3;grid-column:2;align-self:center;font-size:12px}
+#tourbar{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);width:min(440px,calc(100% - 90px));bottom:calc(env(safe-area-inset-bottom) + 34px);display:flex;gap:6px;align-items:center;background:var(--bg);border-radius:14px;box-shadow:0 3px 14px #0004;padding:6px}
+#tourbar .tb-open{flex:1;text-align:left;border:0;background:none;padding:2px 6px;min-width:0}
+#tourbar .tb-open small{display:block;font-size:11.5px;color:var(--mut)}#tourbar .tb-open b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#panel:not([hidden]) ~ #tourbar, body:has(#sheet:not([hidden])) #tourbar{display:none}
+body:has(#tourbar:not([hidden])) #status{bottom:calc(env(safe-area-inset-bottom) + 96px)}
+@media (max-width:699px){#tourbar{left:10px;transform:none;width:auto;right:70px}}

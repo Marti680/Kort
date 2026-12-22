@@ -476,6 +476,7 @@ function featurePopup(p, kind, ll){
     <div class="acts"></div>`;
   const acts = d.querySelector('.acts');
   const at = () => ll || (map._popup && map._popup.getLatLng());
+  if (kind !== 'Rute') { const a = at(); if (a) acts.append(tourBtn(a.lat ?? a[0], a.lng ?? a[1], name)); }
   acts.append(btn('Markér her', 'btn ghost', () => { const a = at(); map.closePopup(); setTemp(a.lat, a.lng, name); }));
   { const a = ll ? {lat:ll[0] ?? ll.lat, lng:ll[1] ?? ll.lng} : at(); if (a) acts.append(navLink(a.lat, a.lng, name)); }
   return d;
@@ -526,6 +527,7 @@ function pointPopup({lat, lng, title, sub, place, onSave, onRemove}){
   acts.append(link('Dronezonekort', zoneMapUrl(lat, lng)));
   acts.append(navLink(lat, lng, place && place.name));
   if (onSave) acts.append(btn(place ? 'Rediger' : 'Gem', 'btn', onSave));
+  if (!/^Stop \d+:/.test(title)) acts.append(tourBtn(lat, lng, place ? place.name : (title === 'Midlertidig markering' || title === 'Din position' ? '' : title)));
   if (onRemove) acts.append(btn(place ? 'Slet' : 'Fjern', place ? 'btn danger' : 'btn ghost', onRemove));
   if (!(place && place.addr)) reverse(lat, lng).then(a => { d.querySelector('.addr').textContent = a || 'Ingen adresse fundet'; if (place && a && !place.addr) { place.addr = a; } });
   fillZones(d, lat, lng);
@@ -837,6 +839,12 @@ async function sync(manual){
     if (dc.length) { const {error} = await sb.from('nk_categories').upsert(dc.map(c => pick(c, CAT_COLS))); if (error) throw error; dc.forEach(c => delete c._dirty); }
     if (dp.length) { const {error} = await sb.from('nk_places').upsert(dp.map(p => pick(p, PL_COLS))); if (error) throw error; dp.forEach(p => delete p._dirty); }
     try {
+      const rt = await sb.from('nk_settings').select('tour,tour_at').maybeSingle();
+      if (!rt.error) {
+        const r = rt.data, lt = tour.updated_at ? new Date(tour.updated_at) : new Date(0);
+        if (r && r.tour && new Date(r.tour_at) > lt && !tourDirty) { tour = r.tour; LS.set('tour', tour); drawTour(); renderTour(); }
+        else if (tourDirty) { const up = await sb.from('nk_settings').upsert({user_id:session.user.id, tour, tour_at:tour.updated_at || now()}); if (!up.error) tourDirty = false; }
+      }
       const rs = await sb.from('nk_settings').select('df_token,df_token_at').maybeSingle();
       if (!rs.error) {
         const r = rs.data;
@@ -877,11 +885,162 @@ map.on('popupclose', () => { if (isMobile()) { sheet.hidden = true; sheetBody.re
 $('#sheetClose').addEventListener('click', () => map.closePopup());
 L.DomEvent.disableClickPropagation(sheet); L.DomEvent.disableScrollPropagation(sheet);
 
+/* ---------- tur: flere stop, bedste rækkefølge, ét stop ad gangen ---------- */
+let tour = LS.get('tour', null) || {stops:[], next:0, fromMe:false, updated_at:null};
+let tourDirty = false;
+const tourLayer = L.layerGroup().addTo(map);
+const dist2 = (a, b) => map.distance([a.lat, a.lng], [b.lat, b.lng]);
+const fmtD = m => m >= 1000 ? (m/1000).toFixed(m >= 10000 ? 0 : 1).replace('.', ',')+' km' : Math.round(m)+' m';
+function saveTour(local){ tour.updated_at = now(); LS.set('tour', tour); if (!local) { tourDirty = true; queueSync(); } drawTour(); renderTour(); }
+function inTour(lat, lng){ return tour.stops.findIndex(s => Math.abs(s.lat-lat) < 2e-5 && Math.abs(s.lng-lng) < 2e-5); }
+function addToTour(lat, lng, name){
+  if (inTour(lat, lng) >= 0) return toast('Stedet er allerede på turen');
+  const stop = {id:uid(), name:clean(name) || addrCache.get(lat.toFixed(5)+','+lng.toFixed(5)) || fmt(lat, lng), lat:+lat.toFixed(6), lng:+lng.toFixed(6)};
+  tour.stops.push(stop);
+  if (temp) { const t = temp.getLatLng(); if (Math.abs(t.lat-lat) < 2e-5 && Math.abs(t.lng-lng) < 2e-5) clearTemp(); }
+  map.closePopup(); saveTour(); toast(`Tilføjet som stop ${tour.stops.length} – se fanen Tur`);
+  // ingen navn? brug adressen
+  if (!clean(name) && stop.name === fmt(lat, lng)) reverse(lat, lng).then(a => { if (a) { stop.name = a; saveTour(); } });
+}
+function tourBtn(lat, lng, name){ const i = inTour(lat, lng); return btn(i >= 0 ? `Stop ${i+1} på turen` : '+ Tur', 'btn ghost', () => i >= 0 ? showPanel('tour') : addToTour(lat, lng, name)); }
+
+/* bedste rækkefølge i fugleflugt: præcis for få stop, ellers nærmeste nabo + 2-opt. Start ligger fast. */
+function bestOrder(stops, start){
+  const pts = start ? [start, ...stops] : stops.slice(), n = pts.length;
+  if (n < 3) return stops;
+  const D = pts.map(a => pts.map(b => dist2(a, b)));
+  const len = r => { let s = 0; for (let i = 1; i < r.length; i++) s += D[r[i-1]][r[i]]; return s; };
+  let best;
+  if (n <= 9) { // alle rækkefølger (højst 8! = 40.320)
+    const rest = [...Array(n).keys()].slice(1); let bl = Infinity;
+    const perm = (pre, left) => { if (!left.length) { const r = [0, ...pre], l = len(r); if (l < bl) { bl = l; best = r; } return; } for (let i = 0; i < left.length; i++) perm([...pre, left[i]], left.filter((_, j) => j !== i)); };
+    perm([], rest);
+  } else {
+    best = [0]; const left = new Set([...Array(n).keys()].slice(1));
+    while (left.size) { const last = best[best.length-1]; let bj = null, bd = Infinity; for (const j of left) if (D[last][j] < bd) { bd = D[last][j]; bj = j; } best.push(bj); left.delete(bj); }
+    let imp = true;
+    while (imp) { imp = false; for (let i = 1; i < n-1; i++) for (let k = i+1; k < n; k++) { const c = best.slice(0, i).concat(best.slice(i, k+1).reverse(), best.slice(k+1)); if (len(c) < len(best) - 0.5) { best = c; imp = true; } } }
+  }
+  const order = start ? best.slice(1).map(i => i-1) : best;
+  return order.map(i => stops[i]);
+}
+const tourLen = (stops, start) => { let s = 0, prev = start; for (const p of stops) { if (prev) s += dist2(prev, p); prev = p; } return s; };
+function optimizeTour(){
+  const done = tour.stops.slice(0, tour.next), rest = tour.stops.slice(tour.next);
+  if (rest.length < 2) return toast('Der skal være mindst 2 stop tilbage');
+  const meLL = me && tour.fromMe ? me.getLatLng() : null;
+  const start = meLL ? {lat:meLL.lat, lng:meLL.lng} : done.length ? done[done.length-1] : null;
+  if (tour.fromMe && !meLL) toast('Din position kendes ikke endnu – tryk på positionsknappen. Bruger første stop som start.');
+  const before = tourLen(rest, start), opt = bestOrder(rest, start), after = tourLen(opt, start);
+  tour.stops = [...done, ...opt]; saveTour();
+  toast(after < before - 1 ? `Ny rækkefølge: ${fmtD(after)} i fugleflugt (sparer ${fmtD(before-after)})` : 'Rækkefølgen er allerede den korteste');
+}
+function moveStop(i, d){ const j = i+d; if (j < 0 || j >= tour.stops.length) return; [tour.stops[i], tour.stops[j]] = [tour.stops[j], tour.stops[i]]; saveTour(); }
+function removeStop(i){ tour.stops.splice(i, 1); if (tour.next > i) tour.next--; tour.next = Math.min(tour.next, tour.stops.length); saveTour(); }
+
+/* hele turen i én kortapp */
+function wholeTourLinks(){
+  const rest = tour.stops.slice(tour.next), out = [];
+  if (!rest.length) return out;
+  const c = s => s.lat.toFixed(6)+','+s.lng.toFixed(6);
+  const appleQ = rest.map(s => 'daddr='+c(s)).join('&')+'&dirflg=d';
+  out.push(link(`Hele turen i Kort (${rest.length})`, isIOS ? 'maps://?'+appleQ : 'https://maps.apple.com/?'+appleQ, 'btn ghost', !isIOS));
+  const maxW = isIOS || isAndroid ? 3 : 9;
+  if (rest.length - 1 <= maxW) {
+    const g = `https://www.google.com/maps/dir/?api=1&destination=${c(rest[rest.length-1])}${rest.length > 1 ? '&waypoints='+rest.slice(0, -1).map(c).join('%7C') : ''}`;
+    out.push(link('Hele turen i Google Maps', g, 'btn ghost', !(isIOS || isAndroid)));
+  }
+  return out;
+}
+
+/* ruter i nærheden af et stop (GeoFA, inden for 1 km) */
+const nearCache = new Map();
+async function routesNear(s){
+  if (nearCache.has(s.id)) return nearCache.get(s.id);
+  const pt = `ST_Transform(ST_SetSRID(ST_MakePoint(${(+s.lng).toFixed(6)},${(+s.lat).toFixed(6)}),4326),25832)`;
+  const rows = (await q(`SELECT objekt_id id, rute_ty t, navn, round(ST_Length(geometri)) len, round(ST_Distance(geometri, ${pt})) d FROM fkg.t_5802_fac_li WHERE off_kode=1 AND ST_DWithin(geometri, ${pt}, 1000) ORDER BY d LIMIT 15`)).map(f => f.properties);
+  const seen = new Set(), out = [];
+  for (const r of rows) { const k = clean(r.navn)+'|'+r.t; if (seen.has(k) || r.len < 200) continue; seen.add(k); out.push(r); if (out.length >= 6) break; }
+  nearCache.set(s.id, out); return out;
+}
+
+/* kortvisning: nummererede stop og stiplet linje */
+function drawTour(){
+  tourLayer.clearLayers();
+  const s = tour.stops; if (!s.length) return;
+  L.polyline(s.map(p => [p.lat, p.lng]), {color:'#7c3aed', weight:3, dashArray:'6 8', opacity:0.85, interactive:false}).addTo(tourLayer);
+  s.forEach((p, i) => {
+    const st = i < tour.next ? 'done' : i === tour.next ? 'next' : '';
+    const m = L.marker([p.lat, p.lng], {zIndexOffset:800, icon:L.divIcon({className:'tstop '+st, html:`<span>${i+1}</span>`, iconSize:[28,28], iconAnchor:[14,14]})});
+    m.bindPopup(() => pointPopup({lat:p.lat, lng:p.lng, title:`Stop ${i+1}: ${p.name}`, sub:i < tour.next ? 'Besøgt' : i === tour.next ? 'Næste stop' : '', onSave:() => openSave({lat:p.lat, lng:p.lng, name:p.name})}), {maxWidth:330});
+    m.addTo(tourLayer);
+  });
+}
+
+/* fanen Tur */
+function renderTour(){
+  const box = $('#tab-tour'); if (!box) return;
+  const s = tour.stops, rest = s.slice(tour.next), nx = s[tour.next];
+  const meLL = me ? me.getLatLng() : null;
+  $('#tourBadge').textContent = s.length ? `(${s.length})` : '';
+  if (!s.length) { box.innerHTML = `<h3>Tur</h3><p class="fine">Ingen stop endnu. Tryk på et sted på kortet – en P-plads, shelter, et af dine steder eller en markering – og vælg <b>+ Tur</b>. Naturkort foreslår derefter den korteste rækkefølge i fugleflugt, og du kører ét stop ad gangen.</p>`; renderTourBar(); return; }
+  const total = tourLen(s), left = tourLen(rest, tour.next > 0 ? s[tour.next-1] : null);
+  box.innerHTML = `<h3>Tur · ${s.length} stop · ${fmtD(total)} i fugleflugt</h3>
+    ${nx ? `<div class="tnext"><div><small>Næste stop (${tour.next+1} af ${s.length})</small><b>${esc(nx.name)}</b>${meLL?`<small>${fmtD(dist2(meLL, nx))} herfra i fugleflugt</small>`:''}</div><div class="tacts" id="tNextActs"></div></div>`
+      : `<div class="tnext"><b>Turen er gennemført</b><div class="tacts"><button class="btn ghost" id="tRestart">Start forfra</button></div></div>`}
+    <label class="row"><input type="checkbox" id="tFromMe"${tour.fromMe?' checked':''}> Start fra min position (ellers fra ${tour.next ? 'sidste besøgte stop' : 'stop 1'})</label>
+    <div class="tacts"><button class="btn" id="tOpt">Foreslå bedste rækkefølge</button></div>
+    <ol class="tlist">${s.map((p, i) => `<li class="${i < tour.next ? 'done' : i === tour.next ? 'next' : ''}" data-i="${i}">
+      <span class="tnum">${i+1}</span>
+      <div class="tbody"><b>${esc(p.name)}</b><small>${i ? fmtD(dist2(s[i-1], p))+' fra forrige' : 'Start'}${i < tour.next ? ' · besøgt' : ''}</small>
+        <details class="tnear" data-i="${i}"><summary>Ruter i nærheden</summary><div class="fine">Henter …</div></details></div>
+      <div class="tbtns"><button data-a="up" aria-label="Flyt op"${i?'':' disabled'}>▲</button><button data-a="down" aria-label="Flyt ned"${i < s.length-1 ? '' : ' disabled'}>▼</button><button data-a="del" aria-label="Fjern">✕</button></div></li>`).join('')}</ol>
+    <div class="tacts" id="tWhole"></div>
+    <p class="fine">Afstande er i fugleflugt. Den rigtige rute beregnes af kortappen. "Hele turen i Kort" bruger et udokumenteret Apple-format – virker det ikke, så kør ét stop ad gangen.</p>
+    <div class="tacts"><button class="btn danger" id="tClear">Ryd turen</button></div>`;
+  if (nx) {
+    const a = $('#tNextActs');
+    a.append(navLink(nx.lat, nx.lng, nx.name), btn('Ankommet ✓', 'btn', () => { tour.next++; saveTour(); }), btn('Vis', 'btn ghost', () => { if (innerWidth < 700) hidePanel(); map.setView([nx.lat, nx.lng], Math.max(map.getZoom(), 14)); }));
+    a.firstChild.textContent = isIOS ? 'Kør hertil' : a.firstChild.textContent;
+  }
+  $('#tWhole').append(...wholeTourLinks());
+  const on = (id, fn) => { const e = $('#'+id); if (e) e.onclick = fn; };
+  on('tOpt', optimizeTour); on('tRestart', () => { tour.next = 0; saveTour(); });
+  on('tClear', e => { const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Bekræft – ryd turen'; return; } tour = {stops:[], next:0, fromMe:tour.fromMe, updated_at:null}; saveTour(); });
+  $('#tFromMe').onchange = e => { tour.fromMe = e.target.checked; if (tour.fromMe && !me) $('#bLocate').click(); saveTour(); };
+  renderTourBar();
+}
+$('#tab-tour').addEventListener('click', e => {
+  const b = e.target.closest('.tbtns button'); if (b) { const i = +b.closest('li').dataset.i; if (b.dataset.a === 'up') moveStop(i, -1); else if (b.dataset.a === 'down') moveStop(i, 1); else removeStop(i); return; }
+  const li = e.target.closest('.tlist li'); if (li && !e.target.closest('details')) { const p = tour.stops[+li.dataset.i]; if (innerWidth < 700) hidePanel(); map.setView([p.lat, p.lng], Math.max(map.getZoom(), 14)); }
+});
+$('#tab-tour').addEventListener('toggle', async e => {
+  const d = e.target; if (!d.matches || !d.matches('.tnear') || !d.open) return;
+  const s = tour.stops[+d.dataset.i], body = d.querySelector('div');
+  try {
+    const r = await routesNear(s);
+    body.innerHTML = r.length ? r.map(x => `<div class="tr"><span>${esc(clean(x.navn) || x.t)}</span><small>${esc(x.t)} · ${fmtD(x.len)} · ${x.d < 30 ? 'starter her' : fmtD(x.d)+' væk'}</small><a href="https://udinaturen.dk/rute/x/?routeid=${encodeURIComponent(x.id)}" target="_blank" rel="noopener">udinaturen</a></div>`).join('') : 'Ingen ruter inden for 1 km.';
+  } catch { body.textContent = 'Kunne ikke hente ruter lige nu.'; }
+}, true);
+
+/* lille bjælke nederst med næste stop, når panelet er lukket */
+function renderTourBar(){
+  const bar = $('#tourbar'), nx = tour.stops[tour.next];
+  if (!nx) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.innerHTML = `<button class="tb-open" aria-label="Vis turen"><small>Næste stop ${tour.next+1}/${tour.stops.length}</small><b>${esc(nx.name)}</b></button>`;
+  const nav = navLink(nx.lat, nx.lng, nx.name); nav.className = 'btn sm'; nav.textContent = 'Kør';
+  bar.append(nav, btn('✓', 'btn ghost sm', () => { tour.next++; saveTour(); toast(tour.stops[tour.next] ? 'Næste: '+tour.stops[tour.next].name : 'Turen er gennemført'); }));
+  bar.querySelector('.tb-open').onclick = () => showPanel('tour');
+}
+L.DomEvent.disableClickPropagation($('#tourbar'));
+map.on('locationfound', () => { if (!$('#panel').hidden && !$('#tab-tour').hidden) { /* opdater afstand til næste stop sjældent */ const t = Date.now(); if (!renderTour._t || t - renderTour._t > 15000) { renderTour._t = t; renderTour(); } } });
+
 /* ---------- panel ---------- */
 function showPanel(tab){
   $('#panel').hidden = false;
   document.querySelectorAll('#panel nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  $('#tab-layers').hidden = tab !== 'layers'; $('#tab-places').hidden = tab !== 'places';
+  $('#tab-layers').hidden = tab !== 'layers'; $('#tab-places').hidden = tab !== 'places'; $('#tab-tour').hidden = tab !== 'tour'; if (tab === 'tour') renderTour();
   $('#bLayers').classList.toggle('on', tab === 'layers'); $('#bPlaces').classList.toggle('on', tab === 'places');
   LS.set('tab', tab);
 }
@@ -921,7 +1080,7 @@ map.on('movestart', () => { $('#results').hidden = true; });
 })();
 
 /* ---------- start ---------- */
-renderTree(); applyLayers(); renderSync(); drawPlaces(); renderTok();
+renderTree(); applyLayers(); renderSync(); drawPlaces(); renderTok(); drawTour(); renderTour();
 if (tokExpired()) setTimeout(() => toast('Dataforsyningen-nøglen er udløbet – indsæt en ny under Lag'), 1500);
 if (!LS.get('seenIntro', false)) { LS.set('seenIntro', true); showPanel('layers'); }
 }

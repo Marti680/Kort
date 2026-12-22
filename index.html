@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=23">
 </head>
 <body>
 <div id="map"></div>
@@ -44,6 +44,7 @@
     <nav>
       <button data-tab="layers" class="on">Lag</button>
       <button data-tab="places">Mine steder</button>
+      <button data-tab="tour">Tur <span id="tourBadge"></span></button>
     </nav>
     <button id="close" aria-label="Luk">✕</button>
   </header>
@@ -67,7 +68,9 @@
       <label class="btn ghost">Importér<input type="file" id="fImport" accept=".json,application/json" hidden></label>
     </div>
   </section>
+  <section id="tab-tour" hidden></section>
 </aside>
+<div id="tourbar" hidden></div>
 
 <dialog id="dlg">
   <form id="saveForm" method="dialog">
@@ -118,7 +121,7 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=22"></script>
-<script src="app.js?v=22"></script>
+<script src="config.js?v=23"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>

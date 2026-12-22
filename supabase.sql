@@ -39,3 +39,7 @@ create policy "egne indstillinger" on public.nk_settings for all using (auth.uid
 
 -- Adgang for indloggede brugere via appen (rækkerne er stadig begrænset af reglerne ovenfor)
 grant select, insert, update, delete on public.nk_categories, public.nk_places, public.nk_settings to authenticated;
+
+-- Turplanlægger (synkroniseres mellem enheder)
+alter table public.nk_settings add column if not exists tour jsonb;
+alter table public.nk_settings add column if not exists tour_at timestamptz;
